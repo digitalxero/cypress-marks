@@ -101,3 +101,47 @@ describe('plugin configuration compatibility', () => {
     expect(input.env._marksPathSpecs).toBe(input.expose!._marksPathSpecs);
   });
 });
+
+describe('spec pre-filter reporting', () => {
+  it('says why a spec it could not read was included', async () => {
+    await writeFile(join(projectRoot, 'helper.cy.js'), `
+      function shared() { it('wanted', () => {}); }
+      describe('S', { tags: ['@smoke'] }, () => { shared(); });
+    `);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const result = await plugin(vi.fn(), config({
+      specPattern: 'helper.cy.js',
+      env: { tags: '@other', marksFilterSpecs: true, marksDebug: true },
+    }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.js')]);
+    const lines = log.mock.calls.map(call => String(call[0]));
+    expect(lines.some(line =>
+      line.includes('Could not pre-filter') &&
+      line.includes('it() is called inside a function that runs somewhere else') &&
+      line.includes('including by default')
+    )).toBe(true);
+  });
+
+  it('includes a spec that does not parse', async () => {
+    await writeFile(join(projectRoot, 'broken.cy.js'), `describe('S', () => {\n  it('t', () => {});\n`);
+    const result = await plugin(vi.fn(), config({
+      specPattern: 'broken.cy.js',
+      env: { tags: '@other', marksFilterSpecs: true },
+    }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'broken.cy.js')]);
+  });
+
+  it('pre-filters JSX and TSX specs', async () => {
+    await writeFile(join(projectRoot, 'slow.cy.tsx'), `
+      describe('Slow', { tags: ['@slow'] }, () => { it('t', () => { cy.mount(<p>Don't</p>); }); });
+    `);
+    await writeFile(join(projectRoot, 'smoke.cy.jsx'), `
+      describe('Smoke', { tags: ['@smoke'] }, () => { it('t', () => { cy.mount(<App />); }); });
+    `);
+    const result = await plugin(vi.fn(), config({
+      specPattern: ['*.cy.tsx', '*.cy.jsx'],
+      env: { tags: '@smoke', marksFilterSpecs: true },
+    }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'smoke.cy.jsx')]);
+  });
+});

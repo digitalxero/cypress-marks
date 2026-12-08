@@ -12,17 +12,11 @@ import {
   type PathSpec,
   type PathFilter,
 } from './matchers/path-matcher.js';
+import { parseSpec, type SpecMetadata, type TestInfo } from './spec-parser.js';
 
 interface PluginOptions {
   filterSpecs?: boolean;
   debug?: boolean;
-}
-
-interface TestInfo {
-  name: string;
-  tags: string[];
-  suiteNames: string[];
-  suiteTags: string[];
 }
 
 // Use a local compatibility type so consumers can still use older Cypress types.
@@ -52,103 +46,15 @@ function log(config: Cypress.PluginConfigOptions, message: string): void {
 }
 
 /**
- * Extract tags from a Cypress config object string like { tags: ['@smoke', '@fast'] }
+ * Read a spec file's tests. A file that cannot be read is reported as not
+ * known, like one that cannot be parsed, so it is included by default.
  */
-function extractTagsFromConfig(configStr: string): string[] {
-  // Match tags: ['@tag1', '@tag2'] or tags: ["@tag1", "@tag2"]
-  const tagsMatch = configStr.match(/tags\s*:\s*\[\s*([^\]]*)\s*\]/);
-  if (!tagsMatch) return [];
-
-  const tagsContent = tagsMatch[1];
-  const tags: string[] = [];
-
-  // Match individual tag strings
-  const tagMatches = tagsContent.matchAll(/['"](@[^'"]+)['"]/g);
-  for (const match of tagMatches) {
-    tags.push(match[1]);
-  }
-
-  return tags;
-}
-
-/**
- * Parse a Cypress spec file and extract test information including tags.
- * This handles the Cypress-specific { tags: [] } config syntax.
- */
-function parseSpecFile(source: string): TestInfo[] {
-  const tests: TestInfo[] = [];
-  const suiteStack: { name: string; tags: string[] }[] = [];
-
-  // Track brace depth to understand scope
-  let braceDepth = 0;
-  const suiteDepths: number[] = [];
-
-  // Regex to match describe/context/it/specify calls with optional config
-  // Handles: describe('name', { tags: [...] }, () => {})
-  //          describe('name', () => {})
-  //          it('name', { tags: [...] }, () => {})
-  const testPattern = /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
-
-  let match;
-  let lastIndex = 0;
-
-  while ((match = testPattern.exec(source)) !== null) {
-    const [fullMatch, keyword, , name, configStr] = match;
-    const matchStart = match.index;
-
-    // Count braces between last match and this one to track scope
-    const betweenSource = source.slice(lastIndex, matchStart);
-    for (const char of betweenSource) {
-      if (char === '{') braceDepth++;
-      if (char === '}') {
-        braceDepth--;
-        // Pop suites that have ended
-        while (suiteDepths.length > 0 && suiteDepths[suiteDepths.length - 1] >= braceDepth) {
-          suiteDepths.pop();
-          suiteStack.pop();
-        }
-      }
-    }
-
-    const tags = configStr ? extractTagsFromConfig(configStr) : [];
-
-    if (keyword === 'describe' || keyword === 'context') {
-      // Push suite onto stack
-      suiteStack.push({ name, tags });
-      suiteDepths.push(braceDepth);
-      // Account for the opening brace of the describe callback
-      braceDepth++;
-    } else if (keyword === 'it' || keyword === 'specify') {
-      // Collect all suite names and tags
-      const suiteNames = suiteStack.map(s => s.name);
-      const suiteTags = suiteStack.flatMap(s => s.tags);
-
-      tests.push({
-        name,
-        tags,
-        suiteNames,
-        suiteTags,
-      });
-    }
-
-    lastIndex = matchStart + fullMatch.length;
-  }
-
-  return tests;
-}
-
-/**
- * Extract test metadata from a spec file.
- */
-async function extractTestMetadata(
-  specPath: string
-): Promise<TestInfo[] | null> {
+async function extractTestMetadata(specPath: string): Promise<SpecMetadata> {
   try {
     const fs = await import('fs');
-    const source = fs.readFileSync(specPath, 'utf8');
-    return parseSpecFile(source);
-  } catch {
-    return null;
+    return parseSpec(fs.readFileSync(specPath, 'utf8'), specPath);
+  } catch (error) {
+    return { known: false, reason: `file could not be read: ${error}` };
   }
 }
 
@@ -167,8 +73,9 @@ function testMatchesFilters(
   // Build full test name (suite names + test name)
   const fullName = [...test.suiteNames, test.name].join(' ');
 
-  // If we have path specs, check if test matches any (OR logic between specs)
-  if (pathSpecs && pathSpecs.length > 0) {
+  // If we have path specs, check if test matches any (OR logic between specs).
+  // A name only known at run time cannot be ruled out by a path or name filter.
+  if (pathSpecs && pathSpecs.length > 0 && !test.nameUnknown) {
     let pathMatches = false;
     for (const spec of pathSpecs) {
       if (matchesTest(test.suiteNames, test.name, spec)) {
@@ -190,7 +97,7 @@ function testMatchesFilters(
   }
 
   // If we have a tests filter, the test must match it (AND with path)
-  if (testsExpr) {
+  if (testsExpr && !test.nameUnknown) {
     const nameMatcher = createNameMatcher(fullName);
     if (!testsExpr.evaluate(nameMatcher)) {
       return false;
@@ -210,13 +117,14 @@ async function specHasMatchingTests(
   pathSpecs: PathSpec[] | null,
   config: Cypress.PluginConfigOptions
 ): Promise<boolean> {
-  const tests = await extractTestMetadata(specPath);
+  const metadata = await extractTestMetadata(specPath);
 
-  if (!tests) {
-    // Can't extract metadata, assume the spec should be included
-    log(config, `  Could not parse ${specPath}, including by default`);
+  if (!metadata.known) {
+    // What the spec registers can't be read from its source, so the browser decides.
+    log(config, `  Could not pre-filter ${specPath} (${metadata.reason}), including by default`);
     return true;
   }
+  const { tests } = metadata;
 
   // If no tests found, include the spec (might have dynamic tests)
   if (tests.length === 0) {
