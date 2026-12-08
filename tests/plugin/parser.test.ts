@@ -478,6 +478,10 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
     ['a generic function', "function cardCases<T extends string>(brands: readonly T[]) {\n  brands.forEach(() => { it('pays by card', () => {}); });\n}"],
     ['an arrow with a default argument', "const cardCases = (brand = pick()) => {\n  it('pays by card', () => {});\n};"],
     ['a generic arrow', "const cardCases = <T,>(brand: T) => {\n  it('pays by card', () => {});\n};"],
+    ['a property-valued arrow', "const lib = {\n  cardCases: () => { it('pays by card', () => {}); }\n};\nconst cardCases = () => lib.cardCases();"],
+    ['a property-valued function', "const lib = { cardCases: function () { it('pays by card', () => {}); } };\nconst cardCases = () => lib.cardCases();"],
+    ['a parenthesized arrow', "const cardCases = (() => {\n  it('pays by card', () => {});\n});"],
+    ['a parenthesized function', "const cardCases = (function () {\n  it('pays by card', () => {});\n});"],
   ])('returns null for a test registered from %s declared inside a suite', (_label, helper) => {
     const source = `
       describe('Checkout', { tags: ['@slow'] }, () => {
