@@ -415,6 +415,7 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
   it.each([
     ['after for await (...)', 'before(async () => {\n  for await (const line of []) /}/.test(line);\n});'],
     ['after a division operator', 'const x = 1 / /}/.source.length;'],
+    ['after postfix ++ and a division operator', 'let n = 1;\nn++ / /}/.source.length;'],
   ])('reads a regex %s', (_label, statement) => {
     const source = `
       describe('S', { tags: ['@smoke'] }, () => {
@@ -431,6 +432,20 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
       describe('S', { tags: ['@smoke'] }, () => {
         const ratio = /a/.source.length / /b}/.source.length;
         const n = /x/g / 2;
+        const m = /x/ / (/}/.source.length);
+        it('wanted', () => {});
+      });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ wanted: ['@smoke'] });
+  });
+
+  it('reads division after a for property and await', () => {
+    const source = `
+      describe('S', { tags: ['@smoke'] }, () => {
+        before(async () => {
+          ({ for: 0 }).for
+          await (1) / (/}/.source.length);
+        });
         it('wanted', () => {});
       });
     `;

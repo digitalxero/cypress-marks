@@ -63,10 +63,12 @@ export function maskNonCode(source: string): string {
         while (k >= 0 && /[\w$]/.test(out[k])) k--;
         word = out.slice(k + 1, end).join('');
       }
-      return ['if', 'while', 'for', 'with'].includes(word);
+      return out[k] !== '.' && ['if', 'while', 'for', 'with'].includes(word);
     }
     // A division operator needs an operand next, so `a / /re/` starts a regex.
     if (out[j] === '/') return !regexEnds.has(j);
+    // Postfix `x++` / `x--` ends an operand, so a "/" after it is division.
+    if ((out[j] === '+' || out[j] === '-') && out[j - 1] === out[j]) return false;
     // TypeScript's non-null `x!` / `f()!` is an operand, so a "/" after it is division.
     if (out[j] === '!' && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
     return REGEX_PRECEDERS.includes(out[j]);
