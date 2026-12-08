@@ -327,9 +327,25 @@ npx cypress run --env tags='@smoke',marksFilterSpecs=true
 3. Excludes spec files where no tests would match
 4. Updates `config.specPattern` with only the matching specs
 
+Specs are read with a bundled JavaScript/TypeScript parser, so `.js`, `.jsx`, `.ts`, and `.tsx` specs are all pre-filtered. Nothing extra needs to be installed, and the result does not depend on the TypeScript version in your project.
+
+**When a spec is included without pre-filtering:**
+
+Pre-filtering only drops a spec when its source says for certain that no test matches. Otherwise the spec is included and its tests are filtered in the browser as usual. That happens when:
+
+- The file does not parse (a syntax error, or a non-JavaScript spec such as a `.feature` file)
+- `tags` is not a literal list of `@` strings, for example `{ tags: [TAGS.SMOKE] }`, `{ tags }`, or a config held in a variable
+- A suite's callback is not written inline, for example `describe('Checkout', sharedTests)`
+- A test is registered inside a helper function, for example `function sharedTests() { it(...) }`, or inside a callback passed to anything other than `forEach`, `map`, `flatMap`, `each`, or `times`
+- Where tests are registered (the top of the file or directly inside a suite), a statement calls a function that could register tests of its own, for example `sharedTests();`. Hooks, `Cypress.*`, `cy.*`, `console.*`, `require(...)`, and the loops above do not count
+- `.only` is used, or arguments are spread (`it('name', ...args)`)
+
+Tests whose name is built at run time (`` it(`opens for ${role}`, ...) ``) keep their tags, but a `tests` or `spec` filter cannot rule them out.
+
+Set `marksDebug=true` to see which specs were included this way and why.
+
 **Limitations:**
-- Dynamic test generation (tests created at runtime) cannot be detected
-- The parser handles standard `describe`/`context`/`it`/`specify` syntax with `{ tags: [] }` config
+- A helper that registers tests is only noticed when it is called as a statement of its own. If one is called inside a larger expression (`const suite = sharedTests();`) and is the only thing that makes a spec match, that spec can be dropped; keep `marksFilterSpecs` off for suites built that way.
 
 ## Comparison with pytest
 
