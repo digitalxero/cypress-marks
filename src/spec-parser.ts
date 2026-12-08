@@ -27,6 +27,8 @@ export function maskNonCode(source: string): string {
   const blank = (from: number, to: number): void => {
     for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' ';
   };
+  // Closing "/" of each regex literal: a "/" after one is division, after any other "/" a regex.
+  const regexEnds = new Set<number>();
 
   // Looks back through the already-masked output, so comments before the "/" are skipped.
   const isRegexStart = (i: number): boolean => {
@@ -49,10 +51,20 @@ export function maskNonCode(source: string): string {
       }
       k--;
       while (k >= 0 && /\s/.test(out[k])) k--;
-      const end = k + 1;
+      let end = k + 1;
       while (k >= 0 && /[\w$]/.test(out[k])) k--;
-      return ['if', 'while', 'for', 'with'].includes(out.slice(k + 1, end).join(''));
+      let word = out.slice(k + 1, end).join('');
+      // `for await (...)`: the keyword before `await` decides.
+      if (word === 'await') {
+        while (k >= 0 && /\s/.test(out[k])) k--;
+        end = k + 1;
+        while (k >= 0 && /[\w$]/.test(out[k])) k--;
+        word = out.slice(k + 1, end).join('');
+      }
+      return ['if', 'while', 'for', 'with'].includes(word);
     }
+    // A division operator needs an operand next, so `a / /re/` starts a regex.
+    if (out[j] === '/') return !regexEnds.has(j);
     // TypeScript's non-null `x!` / `f()!` is an operand, so a "/" after it is division.
     if (out[j] === '!' && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
     return REGEX_PRECEDERS.includes(out[j]);
@@ -83,6 +95,7 @@ export function maskNonCode(source: string): string {
     }
     if (j >= n) return i;
     blank(i + 1, j);
+    regexEnds.add(j);
     return j + 1;
   };
 
