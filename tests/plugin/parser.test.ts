@@ -419,6 +419,25 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
     }
   });
 
+  it('keeps the spec when a regex after < holds both closing and opening braces', () => {
+    const source =
+      "describe('Outer', () => {\n" +
+      "  describe('S', { tags: ['@smoke'] }, () => {\n" +
+      '    const ok = 1 < /}{/.source.length;\n' +
+      "    it('wanted', () => {});\n" +
+      '  });\n' +
+      '});';
+    expect(parseSpecFile(source)).toBeNull();
+  });
+
+  it('still reads a JSX closing tag after < as code', () => {
+    const source =
+      "describe('A', { tags: ['@a'] }, () => {\n" +
+      "  it('a', () => { cy.mount(<div>hi</div>); cy.mount(<></>); });\n" +
+      '});';
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'] });
+  });
+
   it('reads a regex at the start of a template interpolation', () => {
     const source =
       "describe('A', { tags: ['@a'] }, () => {\n" +

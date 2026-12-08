@@ -87,6 +87,12 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
       if (out[k] === ')') onUncertain?.();
       return out[k] !== ')';
     }
+    // `</div>`/`</>` is a JSX closing tag; any other "/" after `<` could be a regex, so keep the spec.
+    if (out[j] === '<') {
+      const jsxClose = j === i - 1 && /^\/(?:[A-Za-z_$][\w$.:-]*\s*)?>/.test(source.slice(i, i + 200));
+      if (!jsxClose) onUncertain?.();
+      return false;
+    }
     // TypeScript's non-null `x!` / `f()!` is an operand, so a "/" after it is division.
     if (out[j] === '!' && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
     return REGEX_PRECEDERS.includes(out[j]);
