@@ -118,6 +118,23 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.js')]);
   });
 
+  it('keeps a matching spec whose test is registered from a generic helper', async () => {
+    await writeFile(join(projectRoot, 'helper.cy.ts'), `
+      describe('Checkout', () => {
+        describe('Card', { tags: ['@smoke'] }, () => {
+          cardCases(['Visa'], { Visa: 'Approved' });
+        });
+        function cardCases<T extends string>(brands: readonly T[], expected: Record<T, string>) {
+          brands.forEach(brand => {
+            it(\`accepts \${brand}\`, () => { cy.contains(expected[brand]); });
+          });
+        }
+      });
+    `);
+    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true }, specPattern: '*.cy.ts' }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.ts')]);
+  });
+
   it('keeps a matching spec whose test is registered from a same-file helper', async () => {
     await writeFile(join(projectRoot, 'helper.cy.js'), `
       describe('Checkout', { tags: ['@smoke'] }, () => {

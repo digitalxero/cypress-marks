@@ -197,11 +197,12 @@ function closingBracket(code: string, open: number): number {
   return code.length;
 }
 
-// Starts of functions that can be called later from anywhere: a named `function f(`, `f = (...) =>`,
+// Starts of functions that can be called later from anywhere (type parameters and one level of
+// parentheses in parameters allowed): a named `function f(`, `f = (...) =>`,
 // `f = function`, or an object/class method `f(...) {`. A named function passed straight to a call
 // (`describe('S', function suite() {...})`) is excluded by the caller.
 const HELPER_HEAD =
-  /\bfunction\b\s*\*?\s*[\w$]+\s*\(|[\w$\]]\s*=\s*(?:async\s*)?(?:function\b|(?:\([^()]*\)|[\w$]+)(?:\s*:\s*[\w$<>[\]., |]+)?\s*=>)|[{,;]\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*\([^()]*\)\s*\{/g;
+  /\bfunction\b\s*\*?\s*[\w$]+\s*(?:<[^()]*?>\s*)?\(|[\w$\]]\s*=\s*(?:async\s*)?(?:function\b|(?:<[^()]*?>\s*)?(?:\((?:[^()]|\([^()]*\))*\)|[\w$]+)(?:\s*:\s*[\w$<>[\]., |]+)?\s*=>)|[{,;]\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*(?:<[^()]*?>\s*)?\((?:[^()]|\([^()]*\))*\)(?:\s*:\s*[\w$<>[\]., |]+)?\s*\{/g;
 
 /**
  * Body ranges of helper functions in masked code: functions that aren't passed straight to a call,
