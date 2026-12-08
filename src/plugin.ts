@@ -67,7 +67,7 @@ async function extractTestMetadata(
     const fs = await import('fs');
     const source = fs.readFileSync(specPath, 'utf8');
     return parseSpec(source, specPath, await loadTypeScript(), reason =>
-      log(config, `  TypeScript could not parse ${specPath} (${reason}); using the scanner`)
+      log(config, `  TypeScript could not parse ${specPath}: ${reason}`)
     );
   } catch (error) {
     log(config, `  Could not read or parse ${specPath}: ${error}`);

@@ -412,6 +412,9 @@ export function isUsableTypeScript(ts: unknown): ts is TypeScript {
   );
 }
 
+/** TypeScript recovered from syntax it can't read; the scanner may misread it too, so keep the spec. */
+class ParseDiagnosticsError extends Error {}
+
 /**
  * Parse a spec with the TypeScript compiler. Same contract as parseSpecFile: describe/context/
  * it/specify (and .skip/.only) called with a literal name and a callback or config, and `tags`
@@ -435,7 +438,7 @@ export function parseSpecFileWithTypeScript(
   // An error-recovered tree (syntax newer than this TypeScript) can't be trusted.
   const diagnostics = (file as { parseDiagnostics?: unknown[] }).parseDiagnostics?.length ?? 0;
   if (diagnostics > 0) {
-    throw new Error(`TypeScript ${ts.version} reported ${diagnostics} parse error(s)`);
+    throw new ParseDiagnosticsError(`TypeScript ${ts.version} reported ${diagnostics} parse error(s)`);
   }
   const tests: TestInfo[] = [];
   let unknown = false;
@@ -615,7 +618,8 @@ export function describeSpecParser(ts: unknown): string {
 /**
  * Tests in a spec: parsed with TypeScript when the project has a usable copy; otherwise parseSpecFile,
  * except for JSX/TSX specs, which it can't read reliably (null: include the spec unfiltered).
- * `onFallback` gets the reason when TypeScript is usable but fails on this spec.
+ * `onFallback` gets the reason when TypeScript is usable but fails on this spec. After parse errors
+ * the spec is kept (null); after any other failure the scanner reads it.
  */
 export function parseSpec(
   source: string,
@@ -627,8 +631,13 @@ export function parseSpec(
     try {
       return parseSpecFileWithTypeScript(ts, source, fileName);
     } catch (error) {
-      // Parse errors, or a TypeScript build whose API differs from the one used here.
-      onFallback?.(error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      if (error instanceof ParseDiagnosticsError) {
+        onFallback?.(`${reason}; keeping the spec`);
+        return null;
+      }
+      // A TypeScript build whose API differs from the one used here: use the scanner.
+      onFallback?.(`${reason}; using the scanner`);
     }
   }
   if (/\.[jt]sx$/i.test(fileName)) return null;

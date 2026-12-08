@@ -673,12 +673,32 @@ describe('parseSpec', () => {
         Object.assign(ts.createSourceFile(...args), { parseDiagnostics: [{}] }),
     };
     const reasons: string[] = [];
-    expect(parseSpec(source, 'a.cy.ts', recovering, r => reasons.push(r))).toEqual(parseSpecFile(source));
+    expect(parseSpec(source, 'a.cy.ts', recovering, r => reasons.push(r))).toBeNull();
     expect(parseSpec(source, 'a.cy.tsx', recovering, r => reasons.push(r))).toBeNull();
     expect(reasons).toEqual([
-      `TypeScript ${ts.version} reported 1 parse error(s)`,
-      `TypeScript ${ts.version} reported 1 parse error(s)`,
+      `TypeScript ${ts.version} reported 1 parse error(s); keeping the spec`,
+      `TypeScript ${ts.version} reported 1 parse error(s); keeping the spec`,
     ]);
+  });
+
+  it.each([
+    [
+      'a config reference',
+      "const id = <const T,>(x: T) => x;\nconst smoke = { tags: ['@smoke'] };\n" +
+        "describe('S', smoke, () => { it('wanted', () => {}); });",
+    ],
+    [
+      'a template-named test',
+      "const id = <const T,>(x: T) => x;\n" +
+        "describe('S', () => { ['admin', 'user'].forEach(role => { it(`${role} signs in`, () => {}); }); });",
+    ],
+  ])('keeps a spec with %s after syntax the installed TypeScript reports as a parse error', (_label, spec) => {
+    const recovering = {
+      ...ts,
+      createSourceFile: (...args: Parameters<typeof ts.createSourceFile>) =>
+        Object.assign(ts.createSourceFile(...args), { parseDiagnostics: [{}] }),
+    };
+    expect(parseSpec(spec, 'a.cy.ts', recovering)).toBeNull();
   });
 
   it('reports when TypeScript throws', () => {
