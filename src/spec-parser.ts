@@ -6,10 +6,22 @@ export interface TestInfo {
 }
 
 // A "/" after one of these starts a regex; after anything else it is division.
-const REGEX_PRECEDERS = '(,=:[!&|?{};+-*%>~^';
+const REGEX_PRECEDERS = "(,=:[!&|?{};+-*%>~^";
 const REGEX_KEYWORDS = new Set([
-  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do',
-  'else', 'yield', 'await',
+  "return",
+  "typeof",
+  "instanceof",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "case",
+  "do",
+  "else",
+  "yield",
+  "await",
 ]);
 
 /**
@@ -25,9 +37,9 @@ const REGEX_KEYWORDS = new Set([
  */
 export function maskNonCode(source: string, onUncertain?: () => void): string {
   const n = source.length;
-  const out = source.split('');
+  const out = source.split("");
   const blank = (from: number, to: number): void => {
-    for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' ';
+    for (let k = from; k < to; k++) if (out[k] !== "\n") out[k] = " ";
   };
   // Closing "/" of each regex literal: a "/" after one is division, after any other "/" a regex.
   const regexEnds = new Set<number>();
@@ -41,62 +53,77 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
       let k = j;
       while (k >= 0 && /[\w$]/.test(out[k])) k--;
       // A property name (`o.in`) is an operand, not a keyword.
-      return out[k] !== '.' && REGEX_KEYWORDS.has(out.slice(k + 1, j + 1).join(''));
+      return (
+        out[k] !== "." && REGEX_KEYWORDS.has(out.slice(k + 1, j + 1).join(""))
+      );
     }
     // After `)`: a regex only when the parentheses are an `if (...)`/`while (...)`-style condition.
-    if (out[j] === ')') {
+    if (out[j] === ")") {
       let depth = 0;
       let k = j;
       for (; k >= 0; k--) {
-        if (out[k] === ')') depth++;
-        else if (out[k] === '(' && --depth === 0) break;
+        if (out[k] === ")") depth++;
+        else if (out[k] === "(" && --depth === 0) break;
       }
       k--;
       while (k >= 0 && /\s/.test(out[k])) k--;
       let end = k + 1;
       while (k >= 0 && /[\w$]/.test(out[k])) k--;
-      let word = out.slice(k + 1, end).join('');
+      let word = out.slice(k + 1, end).join("");
       // `for await (...)`: the keyword before `await` decides.
-      if (word === 'await') {
+      if (word === "await") {
         while (k >= 0 && /\s/.test(out[k])) k--;
         end = k + 1;
         while (k >= 0 && /[\w$]/.test(out[k])) k--;
-        word = out.slice(k + 1, end).join('');
+        word = out.slice(k + 1, end).join("");
       }
       while (k >= 0 && /\s/.test(out[k])) k--;
-      return out[k] !== '.' && ['if', 'while', 'for', 'with'].includes(word);
+      return out[k] !== "." && ["if", "while", "for", "with"].includes(word);
     }
     // A division operator needs an operand next, so `a / /re/` starts a regex.
-    if (out[j] === '/') return !regexEnds.has(j);
+    if (out[j] === "/") return !regexEnds.has(j);
     // `++`/`--`: postfix after an operand (then "/" is division), else prefix (then a regex).
-    if ((out[j] === '+' || out[j] === '-') && out[j - 1] === out[j]) {
+    if ((out[j] === "+" || out[j] === "-") && out[j - 1] === out[j]) {
       let k = j - 2;
-      while (k >= 0 && (out[k] === ' ' || out[k] === '\t')) k--;
+      while (k >= 0 && (out[k] === " " || out[k] === "\t")) k--;
       // Postfix can't follow a line break, so `++` at a line start is prefix.
-      if (k < 0 || out[k] === '\n' || out[k] === '\r') return true;
+      if (k < 0 || out[k] === "\n" || out[k] === "\r") return true;
       if (/[\w$]/.test(out[k])) {
         let s = k;
         while (s >= 0 && /[\w$]/.test(out[s])) s--;
-        const word = out.slice(s + 1, k + 1).join('');
-        return out[s] !== '.' && REGEX_KEYWORDS.has(word);
+        const word = out.slice(s + 1, k + 1).join("");
+        return out[s] !== "." && REGEX_KEYWORDS.has(word);
       }
-      if (out[k] === ']') return false;
+      if (out[k] === "]") return false;
       // `(x)++` vs `if (c) ++`: too costly to tell apart, so the caller keeps the spec.
-      if (out[k] === ')') onUncertain?.();
-      return out[k] !== ')';
+      if (out[k] === ")") onUncertain?.();
+      return out[k] !== ")";
+    }
+    // `</div>`/`</>` is a JSX closing tag; any other "/" after `<` could be a regex, so keep the spec.
+    if (out[j] === "<") {
+      const jsxClose =
+        j === i - 1 &&
+        /^\/(?:[A-Za-z_$][\w$.:-]*\s*)?>/.test(source.slice(i, i + 200));
+      if (!jsxClose) onUncertain?.();
+      return false;
     }
     // TypeScript's non-null `x!` / `f()!` is an operand, so a "/" after it is division.
-    if (out[j] === '!' && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
+    if (out[j] === "!" && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
     return REGEX_PRECEDERS.includes(out[j]);
   };
 
   const skipQuoted = (i: number): number => {
     let j = i + 1;
     while (j < n && source[j] !== source[i]) {
-      if (source[j] === '\n') return i;
+      if (source[j] === "\n") return i;
       // A backslash before CRLF continues the string onto the next line.
-      if (source[j] === '\\' && source[j + 1] === '\r' && source[j + 2] === '\n') j += 3;
-      else j += source[j] === '\\' ? 2 : 1;
+      if (
+        source[j] === "\\" &&
+        source[j + 1] === "\r" &&
+        source[j + 2] === "\n"
+      )
+        j += 3;
+      else j += source[j] === "\\" ? 2 : 1;
     }
     if (j >= n) return i;
     blank(i + 1, j);
@@ -106,11 +133,11 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
   const skipRegex = (i: number): number => {
     let j = i + 1;
     let inClass = false;
-    while (j < n && (inClass || source[j] !== '/')) {
-      if (source[j] === '\n') return i;
-      if (source[j] === '\\') j++;
-      else if (source[j] === '[') inClass = true;
-      else if (source[j] === ']') inClass = false;
+    while (j < n && (inClass || source[j] !== "/")) {
+      if (source[j] === "\n") return i;
+      if (source[j] === "\\") j++;
+      else if (source[j] === "[") inClass = true;
+      else if (source[j] === "]") inClass = false;
       j++;
     }
     if (j >= n) return i;
@@ -124,12 +151,12 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
     let j = i + 1;
     let textStart = j;
     while (j < n) {
-      if (source[j] === '\\') {
+      if (source[j] === "\\") {
         j += 2;
-      } else if (source[j] === '`') {
+      } else if (source[j] === "`") {
         blank(textStart, j);
         return j + 1;
-      } else if (source[j] === '$' && source[j + 1] === '{') {
+      } else if (source[j] === "$" && source[j + 1] === "{") {
         blank(textStart, j + 1);
         j = scanCode(j + 2, true);
         textStart = j;
@@ -144,21 +171,21 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
   // End of the comment or literal starting at i, or i if code starts there.
   const skipNonCode = (i: number): number => {
     const c = source[i];
-    if (c === '/' && source[i + 1] === '/') {
-      const end = source.indexOf('\n', i);
+    if (c === "/" && source[i + 1] === "/") {
+      const end = source.indexOf("\n", i);
       const stop = end < 0 ? n : end;
       blank(i, stop);
       return stop;
     }
-    if (c === '/' && source[i + 1] === '*') {
-      const end = source.indexOf('*/', i + 2);
+    if (c === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
       const stop = end < 0 ? n : end + 2;
       blank(i, stop);
       return stop;
     }
-    if (c === '/' && isRegexStart(i)) return skipRegex(i);
+    if (c === "/" && isRegexStart(i)) return skipRegex(i);
     if (c === "'" || c === '"') return skipQuoted(i);
-    if (c === '`') return skipTemplate(i);
+    if (c === "`") return skipTemplate(i);
     return i;
   };
 
@@ -172,8 +199,8 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
         j = end;
         continue;
       }
-      if (inInterpolation && source[j] === '{') depth++;
-      else if (inInterpolation && source[j] === '}') {
+      if (inInterpolation && source[j] === "{") depth++;
+      else if (inInterpolation && source[j] === "}") {
         if (depth === 0) return j + 1;
         depth--;
       }
@@ -183,7 +210,7 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
   };
 
   scanCode(0, false);
-  return out.join('');
+  return out.join("");
 }
 
 /**
@@ -193,9 +220,9 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
 function bracketsBalance(code: string): boolean {
   const stack: string[] = [];
   for (const c of code) {
-    if (c === '{' || c === '(' || c === '[') stack.push(c);
-    else if (c === '}' || c === ')' || c === ']') {
-      if (stack.pop() !== { '}': '{', ')': '(', ']': '[' }[c]) return false;
+    if (c === "{" || c === "(" || c === "[") stack.push(c);
+    else if (c === "}" || c === ")" || c === "]") {
+      if (stack.pop() !== { "}": "{", ")": "(", "]": "[" }[c]) return false;
     }
   }
   return stack.length === 0;
@@ -203,7 +230,7 @@ function bracketsBalance(code: string): boolean {
 
 /** Index of the bracket closing the one at `open` in masked code, or the end of the code. */
 function closingBracket(code: string, open: number): number {
-  const [opener, closer] = code[open] === '{' ? ['{', '}'] : ['(', ')'];
+  const [opener, closer] = code[open] === "{" ? ["{", "}"] : ["(", ")"];
   let depth = 0;
   for (let j = open; j < code.length; j++) {
     if (code[j] === opener) depth++;
@@ -228,18 +255,18 @@ function helperBodies(code: string): [number, number][] {
   const ranges: [number, number][] = [];
   for (const m of code.matchAll(HELPER_HEAD)) {
     const at = m.index ?? 0;
-    if (m[0].startsWith('function')) {
+    if (m[0].startsWith("function")) {
       let k = at - 1;
       while (k >= 0 && /\s/.test(code[k])) k--;
-      if (code[k] === '(' || code[k] === ',') continue;
+      if (code[k] === "(" || code[k] === ",") continue;
     }
     const end = at + m[0].length;
-    if (m[0].endsWith('{')) {
+    if (m[0].endsWith("{")) {
       ranges.push([end - 1, closingBracket(code, end - 1)]);
-    } else if (m[0].endsWith('=>')) {
+    } else if (m[0].endsWith("=>")) {
       let k = end;
       while (k < code.length && /\s/.test(code[k])) k++;
-      if (code[k] === '{') {
+      if (code[k] === "{") {
         ranges.push([k, closingBracket(code, k)]);
       } else {
         // A concise body runs to the first `,`, `;` or closer outside brackets, or a blank line.
@@ -247,16 +274,19 @@ function helperBodies(code: string): [number, number][] {
         let j = k;
         for (; j < code.length; j++) {
           const c = code[j];
-          if ('([{'.includes(c)) depth++;
-          else if (')]}'.includes(c) && --depth < 0) break;
-          else if (depth === 0 && (c === ',' || c === ';')) break;
+          if ("([{".includes(c)) depth++;
+          else if (")]}".includes(c) && --depth < 0) break;
+          else if (depth === 0 && (c === "," || c === ";")) break;
         }
         ranges.push([k, j]);
       }
     } else {
       // `function name(...)` / `= function (...)`: the body follows the parameter list.
-      const paren = code.indexOf('(', m[0].startsWith('function') ? at : at + m[0].length - 1);
-      const body = code.indexOf('{', closingBracket(code, paren));
+      const paren = code.indexOf(
+        "(",
+        m[0].startsWith("function") ? at : at + m[0].length - 1,
+      );
+      const body = code.indexOf("{", closingBracket(code, paren));
       if (body >= 0) ranges.push([body, closingBracket(code, body)]);
     }
   }
@@ -264,7 +294,8 @@ function helperBodies(code: string): [number, number][] {
 }
 
 // The callback head up to its body: `() =>`, `async (done) =>`, `x =>`, `function name(...)`.
-const CALLBACK_HEAD = /^\s*(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\b[^(]*\([^()]*\))\s*/;
+const CALLBACK_HEAD =
+  /^\s*(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\b[^(]*\([^()]*\))\s*/;
 
 /**
  * Where a describe(...) matched at `start` (config ending at `configEnd`) ends: the callback's
@@ -273,10 +304,10 @@ const CALLBACK_HEAD = /^\s*(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\b
  */
 function suiteEnd(code: string, start: number, configEnd: number): number {
   const head = CALLBACK_HEAD.exec(code.slice(configEnd));
-  if (head && code[configEnd + head[0].length] === '{') {
+  if (head && code[configEnd + head[0].length] === "{") {
     return closingBracket(code, configEnd + head[0].length);
   }
-  return closingBracket(code, code.indexOf('(', start));
+  return closingBracket(code, code.indexOf("(", start));
 }
 
 /**
@@ -315,7 +346,8 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   // Handles: describe('name', { tags: [...] }, () => {})
   //          describe('name', () => {})
   //          it('name', { tags: [...] }, () => {})
-  const testPattern = /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
+  const testPattern =
+    /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
 
   // Scopes are found on the masked copy; names and configs are read from the source.
   let uncertain = false;
@@ -331,8 +363,8 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   let depthPos = 0;
   const depthAt = (pos: number): number => {
     for (; depthPos < pos; depthPos++) {
-      if ('{(['.includes(code[depthPos])) depth++;
-      else if ('})]'.includes(code[depthPos])) depth--;
+      if ("{([".includes(code[depthPos])) depth++;
+      else if ("})]".includes(code[depthPos])) depth--;
     }
     return depth;
   };
@@ -349,37 +381,42 @@ export function parseSpecFile(source: string): TestInfo[] | null {
       continue;
     }
 
-    while (suiteStack.length > 0 && suiteStack[suiteStack.length - 1].end < matchStart) {
+    while (
+      suiteStack.length > 0 &&
+      suiteStack[suiteStack.length - 1].end < matchStart
+    ) {
       suiteStack.pop();
     }
 
     // A call in a helper's body runs wherever the helper is called, so its suite is unknown.
-    if (helpers.some(([from, to]) => matchStart > from && matchStart < to)) return null;
+    if (helpers.some(([from, to]) => matchStart > from && matchStart < to))
+      return null;
 
     // Outside every suite, a call nested in a function, block or argument list may be run from
     // inside a suite (`function cases() { it(...) }`), so its scope can't be known.
     if (
       suiteStack.length === 0 &&
-      (depthAt(matchStart) > 0 || /=>\s*$/.test(code.slice(Math.max(0, matchStart - 100), matchStart)))
+      (depthAt(matchStart) > 0 ||
+        /=>\s*$/.test(code.slice(Math.max(0, matchStart - 100), matchStart)))
     ) {
       return null;
     }
 
     const tags = configStr ? extractTagsFromConfig(configStr) : [];
 
-    if (keyword === 'describe' || keyword === 'context') {
+    if (keyword === "describe" || keyword === "context") {
       const configEnd = matchStart + match[0].length;
       const end = suiteEnd(code, matchStart, configEnd);
       if (end >= code.length) return null;
       // A callback defined elsewhere (`describe('S', suiteTests)`): its tests can't be scoped.
       if (!/=>|\bfunction\b/.test(code.slice(configEnd, end))) return null;
       suiteStack.push({ name, tags, end });
-    } else if (keyword === 'it' || keyword === 'specify') {
+    } else if (keyword === "it" || keyword === "specify") {
       tests.push({
         name,
         tags,
-        suiteNames: suiteStack.map(s => s.name),
-        suiteTags: suiteStack.flatMap(s => s.tags),
+        suiteNames: suiteStack.map((s) => s.name),
+        suiteTags: suiteStack.flatMap((s) => s.tags),
       });
     }
   }
