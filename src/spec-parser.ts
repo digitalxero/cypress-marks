@@ -432,7 +432,8 @@ export function parseSpecFileWithTypeScript(
         callee.name.text === 'bind' &&
         ts.isFunctionLike(unwrap(callee.expression))
       ) {
-        return false;
+        // Bound arguments after `thisArg` can still be callbacks the function runs.
+        return node.arguments.slice(1).some(hasUnresolvedCallback);
       }
       // A wrapper's suite body must be an inline function among its arguments.
       return (

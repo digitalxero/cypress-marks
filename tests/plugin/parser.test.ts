@@ -594,6 +594,7 @@ describe('typescript parser contract', () => {
     ['a shadowable undefined branch', 'true ? undefined : () => {}'],
     ['a this branch', 'true ? this : () => {}'],
     ['an inline function run with call', '(() => cases).call(null)'],
+    ['an inline function bound to a named callback', '(run => run()).bind(null, cases)'],
   ])('returns null for a suite callback from %s', (_label, callback) => {
     const source = `
       function cases() { it('t', () => {}); }
