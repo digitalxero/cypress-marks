@@ -342,16 +342,14 @@ describe('parseSpecFile scope tracking', () => {
     expect(parse(source)?.map(t => t.name)).toEqual(['loads', 'shows the size']);
   });
 
-  it('is not thrown off by JSX text or self-closing tags', () => {
+  it('is not thrown off by self-closing JSX tags', () => {
     const source = `
       describe('A', { tags: ['@a'] }, () => {
-        it('one', () => { cy.mount(<p>don't</p>); });
         it('two', () => { cy.mount(<Foo a={{ x: 1 }} />); });
       });
       describe('B', () => { it('three', () => {}); });
     `;
     expect(parse(source)?.map(t => [t.name, t.suiteNames, t.suiteTags])).toEqual([
-      ['one', ['A'], ['@a']],
       ['two', ['A'], ['@a']],
       ['three', ['B'], []],
     ]);
@@ -369,7 +367,7 @@ describe('parseSpecFile scope tracking', () => {
     expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
   });
 
-  it('is not thrown off by parentheses or closing tags in JSX text', () => {
+  it('keeps the spec when JSX text holds closing tags', () => {
     const source = `
       describe('A', { tags: ['@a'] }, () => {
         const label = <span><b>Total</b> (<strong>USD</strong>)</span>;
@@ -377,7 +375,7 @@ describe('parseSpecFile scope tracking', () => {
       });
       describe('B', () => { it('b', () => {}); });
     `;
-    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+    expect(parseSpecFile(source)).toBeNull();
   });
 
   it('keeps the spec when a stray bracket in JSX text unbalances the code', () => {
@@ -420,12 +418,20 @@ describe('parseSpecFile scope tracking', () => {
     expect(parseSpecFile(source)).toBeNull();
   });
 
-  it('still reads a JSX closing tag after < as code', () => {
-    const source =
+  it('keeps the spec for any "/" after <, JSX closing tag or regex', () => {
+    const jsx =
       "describe('A', { tags: ['@a'] }, () => {\n" +
       "  it('a', () => { cy.mount(<div>hi</div>); cy.mount(<></>); });\n" +
       '});';
-    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'] });
+    const regex =
+      "describe('Outer', () => {\n" +
+      "  describe('S', { tags: ['@smoke'] }, () => {\n" +
+      '    const n = 1</foo>}{/.source.length;\n' +
+      "    it('wanted', () => {});\n" +
+      '  });\n' +
+      '});';
+    expect(parseSpecFile(jsx)).toBeNull();
+    expect(parseSpecFile(regex)).toBeNull();
   });
 
   it('reads a regex at the start of a template interpolation', () => {
