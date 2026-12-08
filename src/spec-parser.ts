@@ -408,9 +408,7 @@ export function parseSpecFileWithTypeScript(
         ts.SyntaxKind.TrueKeyword,
         ts.SyntaxKind.FalseKeyword,
         ts.SyntaxKind.NullKeyword,
-        ts.SyntaxKind.ThisKeyword,
-      ].includes(node.kind) ||
-      (ts.isIdentifier(node) && node.text === 'undefined')
+      ].includes(node.kind)
     ) {
       return false;
     }
@@ -427,10 +425,14 @@ export function parseSpecFileWithTypeScript(
     }
     if (ts.isArrayLiteralExpression(node)) return node.elements.some(hasUnresolvedCallback);
     if (ts.isCallExpression(node)) {
-      // `function () {...}.bind(this)`: a method called on an inline function.
+      // `function () {...}.bind(this)` returns that inline function; `.call()`/`.apply()` run it.
       const callee = unwrap(node.expression);
-      if (ts.isPropertyAccessExpression(callee) && ts.isFunctionLike(unwrap(callee.expression))) {
-        return node.arguments.some(hasUnresolvedCallback);
+      if (
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === 'bind' &&
+        ts.isFunctionLike(unwrap(callee.expression))
+      ) {
+        return false;
       }
       // A wrapper's suite body must be an inline function among its arguments.
       return (

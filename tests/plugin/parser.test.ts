@@ -591,6 +591,9 @@ describe('typescript parser contract', () => {
     ['a conditional with a named branch', 'true ? cases : () => {}'],
     ['a wrapper given a named callback', 'wrap(cases, { setup: () => {} })'],
     ['a wrapper with no inline body', 'makeSuite()'],
+    ['a shadowable undefined branch', 'true ? undefined : () => {}'],
+    ['a this branch', 'true ? this : () => {}'],
+    ['an inline function run with call', '(() => cases).call(null)'],
   ])('returns null for a suite callback from %s', (_label, callback) => {
     const source = `
       function cases() { it('t', () => {}); }

@@ -154,6 +154,10 @@ describe('spec pre-filter keeps TSX specs whose metadata TypeScript cannot resol
       'a wrapped named callback beside an inline function',
       "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, wrap(cases, { setup: () => {} }));",
     ],
+    [
+      'an inline function run with call',
+      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (() => cases).call(null));",
+    ],
     ['a spread config and callback', "it('wanted', ...[{ tags: ['@smoke'] }, () => {}]);"],
   ])('keeps a spec with %s', async (_label, source) => {
     await writeFile(join(projectRoot, 'spec.cy.tsx'), source);
