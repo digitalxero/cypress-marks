@@ -1,0 +1,269 @@
+export interface TestInfo {
+  name: string;
+  tags: string[];
+  suiteNames: string[];
+  suiteTags: string[];
+}
+
+// A "/" after one of these starts a regex; after anything else it is division.
+const REGEX_PRECEDERS = '(,=:[!&|?{};+-*%>~^';
+const REGEX_KEYWORDS = new Set([
+  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do',
+  'else', 'yield', 'await',
+]);
+
+/**
+ * Blank out comments and the contents of string, template and regex literals (same length, so
+ * indexes line up with the source) so parentheses and test calls inside them are ignored.
+ * Literal delimiters are kept, so a later "/" reads as division.
+ *
+ * Quoted strings and regexes must close on the line they open on; otherwise the opening
+ * character is treated as code. This keeps an apostrophe in JSX text, or a "/" read as a regex
+ * by mistake, from masking the rest of the file.
+ */
+export function maskNonCode(source: string): string {
+  const n = source.length;
+  const out = source.split('');
+  const blank = (from: number, to: number): void => {
+    for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' ';
+  };
+
+  // Looks back through the already-masked output, so comments before the "/" are skipped.
+  const isRegexStart = (i: number): boolean => {
+    let j = i - 1;
+    while (j >= 0 && /\s/.test(out[j])) j--;
+    if (j < 0) return true;
+    if (/[\w$]/.test(out[j])) {
+      let k = j;
+      while (k >= 0 && /[\w$]/.test(out[k])) k--;
+      // A property name (`o.in`) is an operand, not a keyword.
+      return out[k] !== '.' && REGEX_KEYWORDS.has(out.slice(k + 1, j + 1).join(''));
+    }
+    // After `)`: a regex only when the parentheses are an `if (...)`/`while (...)`-style condition.
+    if (out[j] === ')') {
+      let depth = 0;
+      let k = j;
+      for (; k >= 0; k--) {
+        if (out[k] === ')') depth++;
+        else if (out[k] === '(' && --depth === 0) break;
+      }
+      k--;
+      while (k >= 0 && /\s/.test(out[k])) k--;
+      const end = k + 1;
+      while (k >= 0 && /[\w$]/.test(out[k])) k--;
+      return ['if', 'while', 'for', 'with'].includes(out.slice(k + 1, end).join(''));
+    }
+    // TypeScript's non-null `x!` / `f()!` is an operand, so a "/" after it is division.
+    if (out[j] === '!' && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
+    return REGEX_PRECEDERS.includes(out[j]);
+  };
+
+  const skipQuoted = (i: number): number => {
+    let j = i + 1;
+    while (j < n && source[j] !== source[i]) {
+      if (source[j] === '\n') return i;
+      // A backslash before CRLF continues the string onto the next line.
+      if (source[j] === '\\' && source[j + 1] === '\r' && source[j + 2] === '\n') j += 3;
+      else j += source[j] === '\\' ? 2 : 1;
+    }
+    if (j >= n) return i;
+    blank(i + 1, j);
+    return j + 1;
+  };
+
+  const skipRegex = (i: number): number => {
+    let j = i + 1;
+    let inClass = false;
+    while (j < n && (inClass || source[j] !== '/')) {
+      if (source[j] === '\n') return i;
+      if (source[j] === '\\') j++;
+      else if (source[j] === '[') inClass = true;
+      else if (source[j] === ']') inClass = false;
+      j++;
+    }
+    if (j >= n) return i;
+    blank(i + 1, j);
+    return j + 1;
+  };
+
+  // Template literal: text and "$" are blanked; {...} is scanned as code, so nested literals are masked.
+  const skipTemplate = (i: number): number => {
+    let j = i + 1;
+    let textStart = j;
+    while (j < n) {
+      if (source[j] === '\\') {
+        j += 2;
+      } else if (source[j] === '`') {
+        blank(textStart, j);
+        return j + 1;
+      } else if (source[j] === '$' && source[j + 1] === '{') {
+        blank(textStart, j + 1);
+        j = scanCode(j + 2, true);
+        textStart = j;
+      } else {
+        j++;
+      }
+    }
+    blank(textStart, n);
+    return n;
+  };
+
+  // End of the comment or literal starting at i, or i if code starts there.
+  const skipNonCode = (i: number): number => {
+    const c = source[i];
+    if (c === '/' && source[i + 1] === '/') {
+      const end = source.indexOf('\n', i);
+      const stop = end < 0 ? n : end;
+      blank(i, stop);
+      return stop;
+    }
+    if (c === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end < 0 ? n : end + 2;
+      blank(i, stop);
+      return stop;
+    }
+    if (c === '/' && isRegexStart(i)) return skipRegex(i);
+    if (c === "'" || c === '"') return skipQuoted(i);
+    if (c === '`') return skipTemplate(i);
+    return i;
+  };
+
+  // Scans code from i; inside ${...}, stops after the closing brace.
+  const scanCode = (i: number, inInterpolation: boolean): number => {
+    let depth = 0;
+    let j = i;
+    while (j < n) {
+      const end = skipNonCode(j);
+      if (end > j) {
+        j = end;
+        continue;
+      }
+      if (inInterpolation && source[j] === '{') depth++;
+      else if (inInterpolation && source[j] === '}') {
+        if (depth === 0) return j + 1;
+        depth--;
+      }
+      j++;
+    }
+    return n;
+  };
+
+  scanCode(0, false);
+  return out.join('');
+}
+
+/** Index of the bracket closing the one at `open` in masked code, or the end of the code. */
+function closingBracket(code: string, open: number): number {
+  const [opener, closer] = code[open] === '{' ? ['{', '}'] : ['(', ')'];
+  let depth = 0;
+  for (let j = open; j < code.length; j++) {
+    if (code[j] === opener) depth++;
+    else if (code[j] === closer && --depth === 0) return j;
+  }
+  return code.length;
+}
+
+// The callback head up to its body: `() =>`, `async (done) =>`, `x =>`, `function name(...)`.
+const CALLBACK_HEAD = /^\s*(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\b[^(]*\([^()]*\))\s*/;
+
+/**
+ * Where a describe(...) matched at `start` (config ending at `configEnd`) ends: the callback's
+ * block when it has one, since braces in JSX text are always balanced (unlike parentheses), or
+ * else the call's closing parenthesis (`() => [it(...), ...]`).
+ */
+function suiteEnd(code: string, start: number, configEnd: number): number {
+  const head = CALLBACK_HEAD.exec(code.slice(configEnd));
+  if (head && code[configEnd + head[0].length] === '{') {
+    return closingBracket(code, configEnd + head[0].length);
+  }
+  return closingBracket(code, code.indexOf('(', start));
+}
+
+/**
+ * Extract tags from a Cypress config object string like { tags: ['@smoke', '@fast'] }
+ */
+export function extractTagsFromConfig(configStr: string): string[] {
+  // Match tags: ['@tag1', '@tag2'] or tags: ["@tag1", "@tag2"]
+  const tagsMatch = configStr.match(/tags\s*:\s*\[\s*([^\]]*)\s*\]/);
+  if (!tagsMatch) return [];
+
+  const tagsContent = tagsMatch[1];
+  const tags: string[] = [];
+
+  // Match individual tag strings
+  const tagMatches = tagsContent.matchAll(/['"](@[^'"]+)['"]/g);
+  for (const match of tagMatches) {
+    tags.push(match[1]);
+  }
+
+  return tags;
+}
+
+/**
+ * Parse a Cypress spec file and extract test information including tags.
+ * This handles the Cypress-specific { tags: [] } config syntax.
+ *
+ * Returns null when a suite's callback is defined elsewhere, since its tests can't be scoped;
+ * the spec is then included and filtered in the browser.
+ */
+export function parseSpecFile(source: string): TestInfo[] | null {
+  const tests: TestInfo[] = [];
+  // Each suite lasts until suiteEnd().
+  const suiteStack: { name: string; tags: string[]; end: number }[] = [];
+
+  // Regex to match describe/context/it/specify calls with optional config
+  // Handles: describe('name', { tags: [...] }, () => {})
+  //          describe('name', () => {})
+  //          it('name', { tags: [...] }, () => {})
+  const testPattern = /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
+
+  // Scopes are found on the masked copy; names and configs are read from the source.
+  const code = maskNonCode(source);
+
+  let match;
+  while ((match = testPattern.exec(source)) !== null) {
+    const [, keyword, , name, configStr] = match;
+    const matchStart = match.index;
+
+    // A call inside a comment or literal: skip it, and retry just after its start so a real
+    // call it overlapped is still found.
+    if (code[matchStart] !== source[matchStart]) {
+      testPattern.lastIndex = matchStart + 1;
+      continue;
+    }
+
+    while (suiteStack.length > 0 && suiteStack[suiteStack.length - 1].end < matchStart) {
+      suiteStack.pop();
+    }
+
+    const tags = configStr ? extractTagsFromConfig(configStr) : [];
+
+    if (keyword === 'describe' || keyword === 'context') {
+      const configEnd = matchStart + match[0].length;
+      const end = suiteEnd(code, matchStart, configEnd);
+      // A callback defined elsewhere (`describe('S', suiteTests)`): its tests can't be scoped.
+      if (!/=>|\bfunction\b/.test(code.slice(configEnd, end))) return null;
+      suiteStack.push({ name, tags, end });
+    } else if (keyword === 'it' || keyword === 'specify') {
+      tests.push({
+        name,
+        tags,
+        suiteNames: suiteStack.map(s => s.name),
+        suiteTags: suiteStack.flatMap(s => s.tags),
+      });
+    }
+  }
+
+  return tests;
+}
+
+/**
+ * Tests in a spec, or null to include it unfiltered (its tests are then filtered in the browser).
+ * JSX/TSX specs get null: JSX text can hold quotes, slashes and stray brackets the scanner can't
+ * read reliably.
+ */
+export function parseSpec(source: string, fileName: string): TestInfo[] | null {
+  if (/\.[jt]sx$/i.test(fileName)) return null;
+  return parseSpecFile(source);
+}

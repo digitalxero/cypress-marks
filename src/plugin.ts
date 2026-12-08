@@ -12,17 +12,11 @@ import {
   type PathSpec,
   type PathFilter,
 } from './matchers/path-matcher.js';
+import { parseSpec, type TestInfo } from './spec-parser.js';
 
 interface PluginOptions {
   filterSpecs?: boolean;
   debug?: boolean;
-}
-
-interface TestInfo {
-  name: string;
-  tags: string[];
-  suiteNames: string[];
-  suiteTags: string[];
 }
 
 // Use a local compatibility type so consumers can still use older Cypress types.
@@ -52,92 +46,6 @@ function log(config: Cypress.PluginConfigOptions, message: string): void {
 }
 
 /**
- * Extract tags from a Cypress config object string like { tags: ['@smoke', '@fast'] }
- */
-function extractTagsFromConfig(configStr: string): string[] {
-  // Match tags: ['@tag1', '@tag2'] or tags: ["@tag1", "@tag2"]
-  const tagsMatch = configStr.match(/tags\s*:\s*\[\s*([^\]]*)\s*\]/);
-  if (!tagsMatch) return [];
-
-  const tagsContent = tagsMatch[1];
-  const tags: string[] = [];
-
-  // Match individual tag strings
-  const tagMatches = tagsContent.matchAll(/['"](@[^'"]+)['"]/g);
-  for (const match of tagMatches) {
-    tags.push(match[1]);
-  }
-
-  return tags;
-}
-
-/**
- * Parse a Cypress spec file and extract test information including tags.
- * This handles the Cypress-specific { tags: [] } config syntax.
- */
-function parseSpecFile(source: string): TestInfo[] {
-  const tests: TestInfo[] = [];
-  const suiteStack: { name: string; tags: string[] }[] = [];
-
-  // Track brace depth to understand scope
-  let braceDepth = 0;
-  const suiteDepths: number[] = [];
-
-  // Regex to match describe/context/it/specify calls with optional config
-  // Handles: describe('name', { tags: [...] }, () => {})
-  //          describe('name', () => {})
-  //          it('name', { tags: [...] }, () => {})
-  const testPattern = /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
-
-  let match;
-  let lastIndex = 0;
-
-  while ((match = testPattern.exec(source)) !== null) {
-    const [fullMatch, keyword, , name, configStr] = match;
-    const matchStart = match.index;
-
-    // Count braces between last match and this one to track scope
-    const betweenSource = source.slice(lastIndex, matchStart);
-    for (const char of betweenSource) {
-      if (char === '{') braceDepth++;
-      if (char === '}') {
-        braceDepth--;
-        // Pop suites that have ended
-        while (suiteDepths.length > 0 && suiteDepths[suiteDepths.length - 1] >= braceDepth) {
-          suiteDepths.pop();
-          suiteStack.pop();
-        }
-      }
-    }
-
-    const tags = configStr ? extractTagsFromConfig(configStr) : [];
-
-    if (keyword === 'describe' || keyword === 'context') {
-      // Push suite onto stack
-      suiteStack.push({ name, tags });
-      suiteDepths.push(braceDepth);
-      // Account for the opening brace of the describe callback
-      braceDepth++;
-    } else if (keyword === 'it' || keyword === 'specify') {
-      // Collect all suite names and tags
-      const suiteNames = suiteStack.map(s => s.name);
-      const suiteTags = suiteStack.flatMap(s => s.tags);
-
-      tests.push({
-        name,
-        tags,
-        suiteNames,
-        suiteTags,
-      });
-    }
-
-    lastIndex = matchStart + fullMatch.length;
-  }
-
-  return tests;
-}
-
-/**
  * Extract test metadata from a spec file.
  */
 async function extractTestMetadata(
@@ -146,7 +54,7 @@ async function extractTestMetadata(
   try {
     const fs = await import('fs');
     const source = fs.readFileSync(specPath, 'utf8');
-    return parseSpecFile(source);
+    return parseSpec(source, specPath);
   } catch {
     return null;
   }

@@ -1,82 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-// Import the internal functions for testing
-// We'll need to expose them or test through the module
-
-// For now, let's test the tag extraction regex pattern directly
-function extractTagsFromConfig(configStr: string): string[] {
-  const tagsMatch = configStr.match(/tags\s*:\s*\[\s*([^\]]*)\s*\]/);
-  if (!tagsMatch) return [];
-
-  const tagsContent = tagsMatch[1];
-  const tags: string[] = [];
-
-  const tagMatches = tagsContent.matchAll(/['"](@[^'"]+)['"]/g);
-  for (const match of tagMatches) {
-    tags.push(match[1]);
-  }
-
-  return tags;
-}
-
-interface TestInfo {
-  name: string;
-  tags: string[];
-  suiteNames: string[];
-  suiteTags: string[];
-}
-
-function parseSpecFile(source: string): TestInfo[] {
-  const tests: TestInfo[] = [];
-  const suiteStack: { name: string; tags: string[] }[] = [];
-
-  let braceDepth = 0;
-  const suiteDepths: number[] = [];
-
-  const testPattern = /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
-
-  let match;
-  let lastIndex = 0;
-
-  while ((match = testPattern.exec(source)) !== null) {
-    const [fullMatch, keyword, , name, configStr] = match;
-    const matchStart = match.index;
-
-    const betweenSource = source.slice(lastIndex, matchStart);
-    for (const char of betweenSource) {
-      if (char === '{') braceDepth++;
-      if (char === '}') {
-        braceDepth--;
-        while (suiteDepths.length > 0 && suiteDepths[suiteDepths.length - 1] >= braceDepth) {
-          suiteDepths.pop();
-          suiteStack.pop();
-        }
-      }
-    }
-
-    const tags = configStr ? extractTagsFromConfig(configStr) : [];
-
-    if (keyword === 'describe' || keyword === 'context') {
-      suiteStack.push({ name, tags });
-      suiteDepths.push(braceDepth);
-      braceDepth++;
-    } else if (keyword === 'it' || keyword === 'specify') {
-      const suiteNames = suiteStack.map(s => s.name);
-      const suiteTags = suiteStack.flatMap(s => s.tags);
-
-      tests.push({
-        name,
-        tags,
-        suiteNames,
-        suiteTags,
-      });
-    }
-
-    lastIndex = matchStart + fullMatch.length;
-  }
-
-  return tests;
-}
+import { extractTagsFromConfig, parseSpec, parseSpecFile } from '../../src/spec-parser';
 
 describe('extractTagsFromConfig', () => {
   it('should extract single tag with single quotes', () => {
@@ -283,5 +207,257 @@ describe('parseSpecFile', () => {
     expect(tests[1].name).toBe('should have proper heading structure');
     expect(tests[1].suiteTags).toEqual(['@accessibility']);
     expect(tests[1].tags).toEqual(['@critical']);
+  });
+});
+
+describe('parseSpecFile scope tracking', () => {
+  const parse = parseSpecFile;
+
+  const suiteTagsByTest = (source: string) =>
+    Object.fromEntries((parse(source) ?? []).map(t => [t.name, t.suiteTags]));
+
+  it('does not leak tags to a sibling describe', () => {
+    const source = `
+      describe('Live', { tags: ['@live'] }, () => {
+        it('a', () => {});
+      });
+      describe('Stubbed', { tags: ['@stub'] }, () => {
+        it('b', () => {});
+      });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@live'], b: ['@stub'] });
+  });
+
+  it('does not leak a nested describe tag to the next top-level sibling', () => {
+    const source = `
+      describe('A', () => {
+        describe('A1', { tags: ['@a1'] }, () => { it('x', () => {}); });
+      });
+      describe('B', () => { it('y', () => {}); });
+    `;
+    expect(parse(source)).toEqual([
+      { name: 'x', tags: [], suiteNames: ['A', 'A1'], suiteTags: ['@a1'] },
+      { name: 'y', tags: [], suiteNames: ['B'], suiteTags: [] },
+    ]);
+  });
+
+  it('ignores brackets in strings', () => {
+    const source = `
+      describe('S', { tags: ['@s'] }, () => {
+        const close = ')}';
+        it('t', () => {});
+      });
+      describe('B', () => { const open = "({"; it('b', () => {}); });
+      it('top', () => {});
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ t: ['@s'], b: [], top: [] });
+  });
+
+  it('ignores commented-out tests', () => {
+    const source = `
+      describe('S', { tags: ['@s'] }, () => {
+        // describe('old', { tags: ['@old'] }, () => {
+        it('t', () => {});
+      });
+    `;
+    expect(parse(source)).toEqual([
+      { name: 't', tags: [], suiteNames: ['S'], suiteTags: ['@s'] },
+    ]);
+  });
+
+  it('ignores brackets in comments', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, () => {
+        /* ( { */
+        it('a', () => {});
+      });
+      describe('B', () => { it('b', () => {}); });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it('ignores brackets and quotes in regex literals', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, () => {
+        const paren = /[({]/;
+        const quote = /"/g;
+        it('a', () => {});
+      });
+      describe('B', { tags: ['@b'] }, () => {
+        it('b', () => {});
+      });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: ['@b'] });
+  });
+
+  it('follows nested templates inside template interpolations', () => {
+    const source =
+      "describe('A', { tags: ['@a'] }, () => {\n" +
+      '  const label = `result ${flag ? `({` : "ok"}`;\n' +
+      "  it('a', () => {});\n" +
+      '});\n' +
+      "describe('B', () => { it('b', () => {}); });";
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it('keeps the suite of an expression-bodied describe', () => {
+    const source = `
+      describe('Smoke', { tags: ['@smoke'] }, () => [
+        it('first', () => {}),
+        it('second', { tags: ['@retry'] }, () => {}),
+      ]);
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ first: ['@smoke'], second: ['@smoke'] });
+  });
+
+  it('finds a real call after a commented-out one on the same line', () => {
+    const source = `
+      it('loads', () => {});
+      /* Old title: it('retries') */ it('retries on timeout', { tags: ['@smoke'] }, () => {});
+    `;
+    expect(parse(source)?.map(t => [t.name, t.tags])).toEqual([
+      ['loads', []],
+      ['retries on timeout', ['@smoke']],
+    ]);
+  });
+
+  it('reads a regex after a comment', () => {
+    const source = `
+      it('renders', () => {
+        cy.contains(
+          // Match the button label
+          /Don't save/
+        );
+      });
+      it('saves', { tags: ['@smoke'] }, () => {});
+    `;
+    expect(parse(source)?.map(t => t.name)).toEqual(['renders', 'saves']);
+  });
+
+  it('treats division in a template interpolation as division', () => {
+    const source =
+      "it('loads', () => {});\n" +
+      "const size = `${Cypress.env('bytes')! / 1024} KiB`;\n" +
+      "it('shows the size', { tags: ['@smoke'] }, () => { cy.contains(size); });";
+    expect(parse(source)?.map(t => t.name)).toEqual(['loads', 'shows the size']);
+  });
+
+  it('is not thrown off by JSX text or self-closing tags', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, () => {
+        it('one', () => { cy.mount(<p>don't</p>); });
+        it('two', () => { cy.mount(<Foo a={{ x: 1 }} />); });
+      });
+      describe('B', () => { it('three', () => {}); });
+    `;
+    expect(parse(source)?.map(t => [t.name, t.suiteNames, t.suiteTags])).toEqual([
+      ['one', ['A'], ['@a']],
+      ['two', ['A'], ['@a']],
+      ['three', ['B'], []],
+    ]);
+  });
+
+  it('treats "/" after a non-null assertion or a property named like a keyword as division', () => {
+    const source =
+      "describe('A', { tags: ['@a'] }, () => {\n" +
+      "  const rate = `${bytes! / 1024} KiB/s`;\n" +
+      "  const per = Cypress.env('rate')! / (60 / 1000);\n" +
+      '  const half = metrics.in / 2; const q = (metrics.of / 3);\n' +
+      "  it('a', () => {});\n" +
+      '});\n' +
+      "describe('B', () => { it('b', () => {}); });";
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it('is not thrown off by parentheses or closing tags in JSX text', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, () => {
+        const label = <span><b>Total</b> (<strong>USD</strong>)</span>;
+        cy.mount(<p>Close ) here</p>);
+        it('a', () => cy.mount(label));
+      });
+      describe('B', () => { it('b', () => {}); });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it('reads a regex at the start of a template interpolation', () => {
+    const source =
+      "describe('A', { tags: ['@a'] }, () => {\n" +
+      "  const label = `Amount (${/\\)$/.test(amount) ? 'neg' : 'pos'})`;\n" +
+      "  it('a', () => {});\n" +
+      '});';
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'] });
+  });
+
+  it('reads a regex after an if or while condition, and division after other parentheses', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, () => {
+        if (strict) /[}]$/.test(payload);
+        while (busy) /[{]/.test(log);
+        const half = (a + b) / 2 / 1;
+        it('a', () => {});
+      });
+      describe('B', () => { it('b', () => {}); });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it.each([
+    ['a named callback', 'checkoutTests'],
+    ['a bound named callback', 'checkoutTests.bind(this)'],
+  ])('returns null for a suite with %s', (_label, callback) => {
+    const source = `
+      describe('Checkout', { tags: ['@smoke'] }, ${callback});
+      function checkoutTests() {
+        it('pays by card', () => {});
+      }
+    `;
+    expect(parse(source)).toBeNull();
+  });
+
+  it('follows a backslash-LF string continuation', () => {
+    const source =
+      "describe('A', { tags: ['@a'] }, () => {\n" +
+      "  const label = 'part \\\n}';\n" +
+      "  it('a', () => {});\n" +
+      '});\n' +
+      "describe('B', () => { it('b', () => {}); });";
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it('follows a backslash-CRLF string continuation', () => {
+    const source =
+      "describe('A', { tags: ['@a'] }, () => {\r\n" +
+      "  const label = 'Total (USD' + ') due \\\r\ntoday';\r\n" +
+      "  it('a', () => {});\r\n" +
+      '});';
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'] });
+  });
+
+  it('scopes suites with function and async callbacks', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, function () {
+        it('a', () => {});
+      });
+      context('B', async () => {
+        it('b', () => {});
+      });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+});
+
+describe('parseSpec', () => {
+  const source = "describe('A', { tags: ['@a'] }, () => { it('a', () => {}); });";
+
+  it('parses JS and TS specs', () => {
+    expect(parseSpec(source, 'a.cy.ts')).toEqual(parseSpecFile(source));
+    expect(parseSpec(source, 'a.cy.js')).toEqual(parseSpecFile(source));
+  });
+
+  it('includes JSX and TSX specs unfiltered', () => {
+    expect(parseSpec(source, 'a.cy.tsx')).toBeNull();
+    expect(parseSpec(source, 'a.cy.jsx')).toBeNull();
   });
 });
