@@ -219,6 +219,21 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     expect((await scannerPlugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
   });
 
+  it('keeps a nested suite\'s test when a regex after < looks like a JSX closing tag, with and without TypeScript', async () => {
+    await writeFile(join(projectRoot, 'regex.cy.js'), `
+      describe('Outer', () => {
+        describe('S', { tags: ['@smoke'] }, () => {
+          const n = 1</foo>}{/.source.length;
+          it('wanted', () => {});
+        });
+      });
+    `);
+    const expected = [join(projectRoot, 'regex.cy.js')];
+    expect((await plugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+    const scannerPlugin = await pluginWithoutTypeScript();
+    expect((await scannerPlugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+  });
+
   it('keeps a sibling suite\'s test when a regex opening brace is read as code, with and without TypeScript', async () => {
     await writeFile(join(projectRoot, 'regex.cy.js'), `
       describe('A', { tags: ['@a'] }, () => {
