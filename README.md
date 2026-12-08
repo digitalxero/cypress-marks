@@ -29,7 +29,7 @@ npm install cypress-marks --save-dev
 Add to your `cypress/support/e2e.ts`:
 
 ```typescript
-import { register } from 'cypress-marks';
+import { register } from "cypress-marks";
 
 register();
 ```
@@ -58,6 +58,7 @@ export default defineConfig({
 ```
 
 **Common mistakes:**
+
 ```typescript
 // WRONG - not async, not awaiting
 setupNodeEvents(on, config) {
@@ -91,12 +92,12 @@ Or use `expose: { tags: '@smoke', tests: 'login' }` in `cypress.config.ts`. For 
 Tags must start with `@` prefix:
 
 ```typescript
-describe('User Authentication', { tags: ['@smoke'] }, () => {
-  it('should login successfully', { tags: ['@critical'] }, () => {
+describe("User Authentication", { tags: ["@smoke"] }, () => {
+  it("should login successfully", { tags: ["@critical"] }, () => {
     // Test implementation
   });
 
-  it('should handle invalid credentials', { tags: ['@negative'] }, () => {
+  it("should handle invalid credentials", { tags: ["@negative"] }, () => {
     // Test implementation
   });
 });
@@ -175,15 +176,16 @@ npx cypress run --env spec='login.cy.ts::login,logout.cy.ts::logout'
 
 #### Path Syntax
 
-| Pattern | Description |
-|---------|-------------|
-| `file.cy.ts` | Run all tests in the file |
-| `file.cy.ts::Suite` | Run all tests in the suite (case-insensitive substring match) |
-| `file.cy.ts::Suite::test` | Run specific test (case-insensitive substring match) |
-| `file.cy.ts::Outer::Inner::test` | Nested suite path |
-| `**/*.cy.ts::Suite` | Glob pattern with suite filter |
+| Pattern                          | Description                                                   |
+| -------------------------------- | ------------------------------------------------------------- |
+| `file.cy.ts`                     | Run all tests in the file                                     |
+| `file.cy.ts::Suite`              | Run all tests in the suite (case-insensitive substring match) |
+| `file.cy.ts::Suite::test`        | Run specific test (case-insensitive substring match)          |
+| `file.cy.ts::Outer::Inner::test` | Nested suite path                                             |
+| `**/*.cy.ts::Suite`              | Glob pattern with suite filter                                |
 
 **Key behaviors:**
+
 - File path component uses glob matching (supports `*` and `**`)
 - Suite/test names use case-insensitive substring matching
 - Literal spaces are supported directly in names
@@ -218,16 +220,17 @@ npx cypress run --env tags='@smoke',marksOmitFiltered=true
 
 ### Operators
 
-| Operator | Description | Example |
-|----------|-------------|---------|
-| `and` | Logical AND | `@smoke and @fast` |
-| `or` | Logical OR | `@smoke or @regression` |
-| `not` | Logical NOT | `not @slow` |
-| `()` | Grouping | `(@smoke or @regression) and not @flaky` |
+| Operator | Description | Example                                  |
+| -------- | ----------- | ---------------------------------------- |
+| `and`    | Logical AND | `@smoke and @fast`                       |
+| `or`     | Logical OR  | `@smoke or @regression`                  |
+| `not`    | Logical NOT | `not @slow`                              |
+| `()`     | Grouping    | `(@smoke or @regression) and not @flaky` |
 
 ### Precedence
 
 From highest to lowest:
+
 1. `not` (unary)
 2. `and` (binary, left-associative)
 3. `or` (binary, left-associative)
@@ -257,14 +260,14 @@ From highest to lowest:
 
 ## Environment Variables
 
-| Variable | Type | Description |
-|----------|------|-------------|
-| `spec` | string | Pytest-style path filter (file::suite::test) |
-| `tags` | string | Tag filter expression |
-| `tests` | string | Test name filter expression |
-| `marksOmitFiltered` | boolean | Omit filtered tests vs skip (default: false) |
-| `marksFilterSpecs` | boolean | Pre-filter spec files (default: false, auto-enabled when `spec` is set) |
-| `marksDebug` | boolean | Enable debug logging (default: false) |
+| Variable            | Type    | Description                                                             |
+| ------------------- | ------- | ----------------------------------------------------------------------- |
+| `spec`              | string  | Pytest-style path filter (file::suite::test)                            |
+| `tags`              | string  | Tag filter expression                                                   |
+| `tests`             | string  | Test name filter expression                                             |
+| `marksOmitFiltered` | boolean | Omit filtered tests vs skip (default: false)                            |
+| `marksFilterSpecs`  | boolean | Pre-filter spec files (default: false, auto-enabled when `spec` is set) |
+| `marksDebug`        | boolean | Enable debug logging (default: false)                                   |
 
 ## Tag Requirements
 
@@ -272,13 +275,18 @@ Tags **must** start with the `@` prefix:
 
 ```typescript
 // Correct
-{ tags: ['@smoke', '@regression'] }
+{
+  tags: ["@smoke", "@regression"];
+}
 
 // Incorrect - will throw TagValidationError
-{ tags: ['smoke', 'regression'] }
+{
+  tags: ["smoke", "regression"];
+}
 ```
 
 This requirement applies to:
+
 - Tags defined in test/describe config
 - Tag identifiers in filter expressions
 
@@ -287,10 +295,10 @@ This requirement applies to:
 ### Programmatic Expression Evaluation
 
 ```typescript
-import { compile, createTagMatcher } from 'cypress-marks';
+import { compile, createTagMatcher } from "cypress-marks";
 
-const expr = compile('@smoke and not @slow');
-const tags = new Set(['@smoke', '@fast']);
+const expr = compile("@smoke and not @slow");
+const tags = new Set(["@smoke", "@fast"]);
 const matcher = createTagMatcher(tags);
 
 const matches = expr.evaluate(matcher); // true
@@ -299,10 +307,10 @@ const matches = expr.evaluate(matcher); // true
 ### Custom Matchers
 
 ```typescript
-import { compile, createNameMatcher } from 'cypress-marks';
+import { compile, createNameMatcher } from "cypress-marks";
 
-const expr = compile('login or logout');
-const matcher = createNameMatcher('User can login successfully');
+const expr = compile("login or logout");
+const matcher = createNameMatcher("User can login successfully");
 
 const matches = expr.evaluate(matcher); // true
 ```
@@ -312,34 +320,48 @@ const matches = expr.evaluate(matcher); // true
 When `marksFilterSpecs=true`, the plugin pre-scans spec files and excludes those with no matching tests. This prevents empty spec runs.
 
 **Required dependency:**
+
 ```bash
 npm install globby --save-dev
 ```
 
 **Usage:**
+
 ```bash
 npx cypress run --env tags='@smoke',marksFilterSpecs=true
 ```
 
 **How it works:**
+
 1. Parses each spec file to extract test names and tags (including inherited suite tags)
 2. Evaluates the filter expression against each test
 3. Excludes spec files where no tests would match
 4. Updates `config.specPattern` with only the matching specs
 
 **Limitations:**
+
 - Dynamic test generation (tests created at runtime) cannot be detected
 - The parser handles standard `describe`/`context`/`it`/`specify` syntax with `{ tags: [] }` config
 
+**Specs that are always included:** when the scanner can't tell which suite a test belongs to, it keeps the spec, and its tests are filtered in the browser instead. That happens for:
+
+- `.cy.jsx` and `.cy.tsx` specs. JSX text can hold quotes, slashes and stray brackets, so these are never pre-filtered.
+- A suite callback defined elsewhere (`describe('S', suiteTests)`).
+- Tests registered from a helper function (a named function, an arrow or function stored in a variable or object property, or a method), since the helper may run inside any suite.
+- Tests registered outside every suite from inside a function, block or loop.
+- Source the scanner can't read cheaply, such as a `/` after `)++` or brackets that don't balance once comments, strings and regexes are masked.
+
+JSX in a plain `.cy.js` or `.cy.ts` spec still goes through the scanner. When JSX text throws off its bracket count, the balance check keeps the spec.
+
 ## Comparison with pytest
 
-| Feature | pytest | cypress-marks |
-|---------|--------|---------------|
-| Tag filtering | `-m 'smoke and not slow'` | `--env tags='@smoke and not @slow'` |
-| Name filtering | `-k 'login or logout'` | `--env tests='login or logout'` |
-| Path selection | `file.py::Class::test` | `--env spec='file.cy.ts::Suite::test'` |
-| Boolean ops | `and`, `or`, `not`, `()` | `and`, `or`, `not`, `()` |
-| Tag prefix | No requirement | Must start with `@` |
+| Feature        | pytest                    | cypress-marks                          |
+| -------------- | ------------------------- | -------------------------------------- |
+| Tag filtering  | `-m 'smoke and not slow'` | `--env tags='@smoke and not @slow'`    |
+| Name filtering | `-k 'login or logout'`    | `--env tests='login or logout'`        |
+| Path selection | `file.py::Class::test`    | `--env spec='file.cy.ts::Suite::test'` |
+| Boolean ops    | `and`, `or`, `not`, `()`  | `and`, `or`, `not`, `()`               |
+| Tag prefix     | No requirement            | Must start with `@`                    |
 
 ## Contributing
 
@@ -373,11 +395,13 @@ npm run typecheck
 Releases are automated via GitHub Actions using [Conventional Commits](https://www.conventionalcommits.org/) and [svu](https://github.com/caarlos0/svu) for semantic versioning.
 
 **On Pull Request:**
+
 - Builds, tests, lints, and checks browser compatibility across supported Cypress versions
 - Runs the release workflow tests on Windows as well as Linux, including fresh-checkout retries
 - Publishing runs after merge to `main`
 
 **On Merge to Main:**
+
 - Automatically determines the next version based on commit messages:
   - `fix:` → patch bump (0.0.x)
   - `feat:` → minor bump (0.x.0)
@@ -392,6 +416,7 @@ The workflow does not push version-bump commits to protected `main`. Git tags an
 If publication fails, rerun the failed release job or dispatch the workflow on `main`. A retry reuses the tag on that commit, skips an npm version already published from the same commit, and completes any missing GitHub release. Release jobs are serialized, and a run superseded by a newer `main` commit leaves publishing to the newer verified run.
 
 **Commit Message Examples:**
+
 ```bash
 # Patch release (0.0.1 → 0.0.2)
 git commit -m "fix: handle empty tag expressions correctly"
