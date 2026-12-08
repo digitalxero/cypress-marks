@@ -756,6 +756,13 @@ describe('typescript parser contract', () => {
     expect(parse(source)).toBeNull();
   });
 
+  it.each([
+    ['a namespaced suite', "const bdd = { describe };\nbdd.describe('S', { tags: ['@s'] }, () => { it('t', () => {}); });"],
+    ['a namespaced test', "const bdd = { it };\nbdd.it('t', { tags: ['@s'] }, () => {});"],
+  ])('returns null for %s', (_label, source) => {
+    expect(parse(source)).toBeNull();
+  });
+
   it('scopes a test registered in a callback passed to a call', () => {
     const source = "describe('S', { tags: ['@s'] }, () => {\n  ['a'].forEach(() => { it('t', () => {}); });\n});";
     expect(parse(source)).toEqual([{ name: 't', tags: [], suiteNames: ['S'], suiteTags: ['@s'] }]);

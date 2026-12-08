@@ -495,6 +495,10 @@ export function parseSpecFileWithTypeScript(
     ) {
       return callee.name.text;
     }
+    // `bdd.describe(...)` may be an alias of a test keyword: its registrations can't be known.
+    if (ts.isPropertyAccessExpression(callee) && TEST_KEYWORDS.includes(callee.name.text)) {
+      unknown = true;
+    }
     return '';
   };
 

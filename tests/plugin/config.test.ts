@@ -127,8 +127,10 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
         }
       });
     `);
-    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true } }));
-    expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.js')]);
+    const expected = [join(projectRoot, 'helper.cy.js')];
+    expect((await plugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+    const scannerPlugin = await pluginWithoutTypeScript();
+    expect((await scannerPlugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
   });
 
   it('keeps a matching spec whose test is registered from a same-file helper', async () => {
@@ -140,8 +142,10 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
         it('pays by card', () => {});
       }
     `);
-    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true } }));
-    expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.js')]);
+    const expected = [join(projectRoot, 'helper.cy.js')];
+    expect((await plugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+    const scannerPlugin = await pluginWithoutTypeScript();
+    expect((await scannerPlugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
   });
 
   it.each([
@@ -192,11 +196,11 @@ describe('spec pre-filter keeps TSX specs whose metadata TypeScript cannot resol
     ['a spread config and callback', "it('wanted', ...[{ tags: ['@smoke'] }, () => {}]);"],
     [
       'an inline function bound to an object receiver',
-      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (function () { this.cases(); }).bind({ cases }));",
+      "import { cases } from './cases';\nit('other', { tags: ['@slow'] }, () => {});\ndescribe('S', { tags: ['@smoke'] }, (function () { this.cases(); }).bind({ cases }));",
     ],
     [
       'an inline function bound to a named receiver',
-      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (function () { this(); }).bind(cases));",
+      "import { cases } from './cases';\nit('other', { tags: ['@slow'] }, () => {});\ndescribe('S', { tags: ['@smoke'] }, (function () { this(); }).bind(cases));",
     ],
     [
       'a test registered from a same-file helper',
