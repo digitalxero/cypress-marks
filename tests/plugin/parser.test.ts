@@ -620,6 +620,12 @@ describe('typescript parser contract', () => {
     ['a this branch', 'true ? this : () => {}'],
     ['an inline function run with call', '(() => cases).call(null)'],
     ['an inline function bound to a named callback', '(run => run()).bind(null, cases)'],
+    ['an inline function bound to an object receiver', '(function () { this.cases(); }).bind({ cases })'],
+    ['an inline function bound to a named receiver', '(function () { this(); }).bind(cases)'],
+    ['a wrapper given only inline functions', "wrap(() => { it('t', () => {}); }, { retries: 2 })"],
+    ['an inline function bound to this', "function () { it('t', () => {}); }.bind(this)"],
+    ['a conditional of inline functions', "live ? () => it('t', fn) : () => it('t', fn)"],
+    ['a conditional whose test registers a test', "it('outside', () => {}) ? () => {} : () => {}"],
   ])('returns null for a suite callback from %s', (_label, callback) => {
     const source = `
       function cases() { it('t', () => {}); }
@@ -633,11 +639,6 @@ describe('typescript parser contract', () => {
     ['a suite', "describe('S', ...[{ tags: ['@a'] }, () => { it('t', () => {}); }]);"],
   ])('returns null for %s with spread arguments', (_label, source) => {
     expect(parse(source)).toBeNull();
-  });
-
-  it('scopes tests in a wrapper given only inline functions', () => {
-    const source = "describe('S', { tags: ['@s'] }, wrap(() => { it('t', () => {}); }, { retries: 2 }));";
-    expect(parse(source)?.[0].suiteTags).toEqual(['@s']);
   });
 
   it.each([
@@ -707,9 +708,8 @@ describe('typescript parser contract', () => {
   });
 
   it.each([
-    ['a wrapped callback', 'wrap(() => { it(\'a\', () => {}); })'],
-    ['a bound callback', 'function () { it(\'a\', () => {}); }.bind(this)'],
-    ['a conditional callback', "live ? () => it('a', fn) : () => it('a', fn)"],
+    ['a function expression', "function () { it('a', () => {}); }"],
+    ['a parenthesized arrow', "(() => { it('a', () => {}); })"],
   ])('scopes tests in %s to the suite', (_label, callback) => {
     const source = `describe('S', { tags: ['@s'] }, ${callback});`;
     expect(parse(source)?.every(t => t.suiteTags.includes('@s'))).toBe(true);

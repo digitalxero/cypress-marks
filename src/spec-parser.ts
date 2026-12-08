@@ -408,62 +408,6 @@ export function parseSpecFileWithTypeScript(
     return elements.map(e => e.text).filter(tag => tag.startsWith('@'));
   };
 
-  /**
-   * Whether a suite argument may hold a callback defined elsewhere, whose tests can't be scoped:
-   * a reference (`cases`, `obj.fn`, `fn.bind(this)`), either branch of a conditional, or a
-   * wrapper call given one (`wrap(cases, { setup: () => {} })`). Inline functions are resolved.
-   */
-  const hasUnresolvedCallback = (arg: TsExpression): boolean => {
-    const node = unwrap(arg);
-    if (ts.isFunctionLike(node)) return false;
-    if (
-      ts.isStringLiteralLike(node) ||
-      ts.isNumericLiteral(node) ||
-      ts.isTemplateExpression(node) ||
-      ts.isRegularExpressionLiteral(node) ||
-      [
-        ts.SyntaxKind.TrueKeyword,
-        ts.SyntaxKind.FalseKeyword,
-        ts.SyntaxKind.NullKeyword,
-      ].includes(node.kind)
-    ) {
-      return false;
-    }
-    if (ts.isConditionalExpression(node)) {
-      return hasUnresolvedCallback(node.whenTrue) || hasUnresolvedCallback(node.whenFalse);
-    }
-    if (ts.isObjectLiteralExpression(node)) {
-      return node.properties.some(
-        p =>
-          ts.isSpreadAssignment(p) ||
-          ts.isShorthandPropertyAssignment(p) ||
-          (ts.isPropertyAssignment(p) && hasUnresolvedCallback(p.initializer))
-      );
-    }
-    if (ts.isArrayLiteralExpression(node)) return node.elements.some(hasUnresolvedCallback);
-    if (ts.isCallExpression(node)) {
-      // `function () {...}.bind(this)` returns that inline function; `.call()`/`.apply()` run it.
-      const callee = unwrap(node.expression);
-      if (
-        ts.isPropertyAccessExpression(callee) &&
-        callee.name.text === 'bind' &&
-        ts.isFunctionLike(unwrap(callee.expression))
-      ) {
-        // Bound arguments after `thisArg` can still be callbacks the function runs.
-        return node.arguments.slice(1).some(hasUnresolvedCallback);
-      }
-      // A wrapper's suite body must be an inline function among its arguments.
-      return (
-        !node.arguments.some(a => ts.isFunctionLike(unwrap(a))) ||
-        node.arguments.some(hasUnresolvedCallback)
-      );
-    }
-    return true;
-  };
-
-  const containsFunction = (node: TsNode): boolean =>
-    ts.isFunctionLike(node) || (ts.forEachChild(node, containsFunction) ?? false);
-
   /** describe/it/... called as `name`, `name.skip`/`.only`, or on globalThis/window. */
   const keywordOf = (callee: TsExpression): string => {
     if (ts.isPropertyAccessExpression(callee) && ['skip', 'only'].includes(callee.name.text)) {
@@ -502,9 +446,12 @@ export function parseSpecFileWithTypeScript(
           if (keyword === 'describe' || keyword === 'context') {
             // The name and config are evaluated outside the suite; the callback (however wrapped) inside.
             const inner = [...suites, { name, tags, template }];
-            // A callback defined elsewhere (`describe('S', suiteTests)`): its tests can't be scoped.
+            // Only an inline function literal is known to run as the suite body. Anything else
+            // (`suiteTests`, `fn.bind(x)`, `c ? a : b`, `wrap(...)`) can't be scoped, and parts of it
+            // may run outside the suite.
             const callbacks = node.arguments.filter((_arg, i) => i > 0 && i !== configIndex);
-            if (!callbacks.some(containsFunction) || callbacks.some(hasUnresolvedCallback)) {
+            const body = callbacks.length === 1 ? unwrap(callbacks[0]) : undefined;
+            if (!body || !(ts.isArrowFunction(body) || ts.isFunctionExpression(body))) {
               unknown = true;
             }
             node.arguments.forEach((arg, i) =>

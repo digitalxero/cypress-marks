@@ -162,9 +162,29 @@ describe('spec pre-filter keeps TSX specs whose metadata TypeScript cannot resol
       "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (() => cases).call(null));",
     ],
     ['a spread config and callback', "it('wanted', ...[{ tags: ['@smoke'] }, () => {}]);"],
+    [
+      'an inline function bound to an object receiver',
+      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (function () { this.cases(); }).bind({ cases }));",
+    ],
+    [
+      'an inline function bound to a named receiver',
+      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (function () { this(); }).bind(cases));",
+    ],
   ])('keeps a spec with %s', async (_label, source) => {
     await writeFile(join(projectRoot, 'spec.cy.tsx'), source);
     const result = await plugin(vi.fn(), config({ ...SMOKE, specPattern: '*.cy.tsx' }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'spec.cy.tsx')]);
+  });
+
+  it('keeps a spec whose suite callback expression registers a test outside the suite', async () => {
+    await writeFile(
+      join(projectRoot, 'spec.cy.tsx'),
+      "describe('S', { tags: ['@smoke'] }, it('outside', () => {}) ? () => {} : () => {});"
+    );
+    const result = await plugin(
+      vi.fn(),
+      config({ env: { tags: 'not @smoke', marksFilterSpecs: true }, specPattern: '*.cy.tsx' })
+    );
     expect(result.specPattern).toEqual([join(projectRoot, 'spec.cy.tsx')]);
   });
 
