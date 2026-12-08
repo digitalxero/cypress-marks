@@ -3,6 +3,8 @@ export interface TestInfo {
   tags: string[];
   suiteNames: string[];
   suiteTags: string[];
+  /** The test's or a suite's name is a template with ${...}: name filters can't rule it out. */
+  nameUnknown?: boolean;
 }
 
 // A "/" after one of these starts a regex; after anything else it is division.
@@ -258,12 +260,178 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   return tests;
 }
 
+type TypeScript = typeof import('typescript');
+type TsNode = import('typescript').Node;
+type TsExpression = import('typescript').Expression;
+
+const TEST_KEYWORDS = ['describe', 'context', 'it', 'specify'];
+const GLOBAL_OBJECTS = ['globalThis', 'window'];
+
+/** Whether `ts` has the compiler API this parser uses (any version with it will do). */
+export function isUsableTypeScript(ts: unknown): ts is TypeScript {
+  const api = ts as Partial<TypeScript> | null;
+  return (
+    typeof api?.createSourceFile === 'function' &&
+    typeof api.forEachChild === 'function' &&
+    api.ScriptKind?.TSX !== undefined
+  );
+}
+
 /**
- * Tests in a spec, or null to include it unfiltered (its tests are then filtered in the browser).
- * JSX/TSX specs get null: JSX text can hold quotes, slashes and stray brackets the scanner can't
- * read reliably.
+ * Parse a spec with the TypeScript compiler. Same contract as parseSpecFile: describe/context/
+ * it/specify (and .skip/.only) called with a literal name and a callback or config, and `tags`
+ * from a literal config object. Template names with ${...} are kept as source text and flagged
+ * nameUnknown. Returns null when a test or suite has any other computed name, or non-literal tags,
+ * since what it registers can't be known; the spec is then included and filtered in the browser.
  */
-export function parseSpec(source: string, fileName: string): TestInfo[] | null {
+export function parseSpecFileWithTypeScript(
+  ts: TypeScript,
+  source: string,
+  fileName: string
+): TestInfo[] | null {
+  const kind = /\.tsx$/i.test(fileName)
+    ? ts.ScriptKind.TSX
+    : /\.jsx$/i.test(fileName)
+      ? ts.ScriptKind.JSX
+      : /\.[cm]?ts$/i.test(fileName)
+        ? ts.ScriptKind.TS
+        : ts.ScriptKind.JS;
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, kind);
+  const tests: TestInfo[] = [];
+  let unknown = false;
+
+  // Guards that only some TypeScript versions have (names changed across 4.x and 5.x).
+  const optionalGuards = ['isTypeAssertionExpression', 'isTypeAssertion', 'isSatisfiesExpression']
+    .map(name => (ts as unknown as Record<string, unknown>)[name])
+    .filter((guard): guard is (node: TsNode) => boolean => typeof guard === 'function');
+
+  // `x as T`, `x satisfies T`, `<T>x`, `(x)`, `x!`
+  const unwrap = (node: TsExpression): TsExpression => {
+    while (
+      ts.isAsExpression(node) ||
+      ts.isParenthesizedExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      optionalGuards.some(guard => guard(node))
+    ) {
+      node = (node as unknown as { expression: TsExpression }).expression;
+    }
+    return node;
+  };
+
+  // Tags from a literal config; a `tags` value that isn't a literal list makes the spec unknown.
+  const tagsOf = (arg: TsExpression | undefined): string[] => {
+    const config = arg && unwrap(arg);
+    if (!config || !ts.isObjectLiteralExpression(config)) return [];
+    // `{ tags }` or `{ ...config }`: the tags can't be read here.
+    if (
+      config.properties.some(
+        p =>
+          ts.isSpreadAssignment(p) ||
+          (ts.isShorthandPropertyAssignment(p) && p.name.text === 'tags')
+      )
+    ) {
+      unknown = true;
+      return [];
+    }
+    const prop = config.properties.find(
+      p =>
+        ts.isPropertyAssignment(p) &&
+        (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+        p.name.text === 'tags'
+    );
+    if (!prop || !ts.isPropertyAssignment(prop)) return [];
+    const list = unwrap(prop.initializer);
+    const elements = ts.isArrayLiteralExpression(list) ? list.elements.map(unwrap) : [];
+    if (!ts.isArrayLiteralExpression(list) || !elements.every(ts.isStringLiteralLike)) {
+      unknown = true;
+      return [];
+    }
+    return elements.map(e => e.text).filter(tag => tag.startsWith('@'));
+  };
+
+  const containsFunction = (node: TsNode): boolean =>
+    ts.isFunctionLike(node) || (ts.forEachChild(node, containsFunction) ?? false);
+
+  /** describe/it/... called as `name`, `name.skip`/`.only`, or on globalThis/window. */
+  const keywordOf = (callee: TsExpression): string => {
+    if (ts.isPropertyAccessExpression(callee) && ['skip', 'only'].includes(callee.name.text)) {
+      callee = callee.expression;
+    }
+    if (ts.isIdentifier(callee)) return callee.text;
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      GLOBAL_OBJECTS.includes(callee.expression.text)
+    ) {
+      return callee.name.text;
+    }
+    return '';
+  };
+
+  const walk = (
+    node: TsNode,
+    suites: { name: string; tags: string[]; template: boolean }[]
+  ): void => {
+    if (ts.isCallExpression(node)) {
+      const keyword = keywordOf(node.expression);
+      const [nameArg, configArg] = node.arguments;
+      if (TEST_KEYWORDS.includes(keyword) && nameArg) {
+        const template = ts.isTemplateExpression(nameArg);
+        if (!ts.isStringLiteralLike(nameArg) && !template) {
+          unknown = true;
+        } else if (node.arguments.length >= 2) {
+          // A template with ${...}: its tags are known, its runtime name isn't.
+          const name = template ? nameArg.getText(file).slice(1, -1) : nameArg.text;
+          const tags = tagsOf(configArg);
+          if (keyword === 'describe' || keyword === 'context') {
+            // The name and config are evaluated outside the suite; the callback (however wrapped) inside.
+            const inner = [...suites, { name, tags, template }];
+            // A callback defined elsewhere (`describe('S', suiteTests)`): its tests can't be scoped.
+            const callbacks = node.arguments.filter(
+              (arg, i) => i > 0 && !(i === 1 && ts.isObjectLiteralExpression(unwrap(arg)))
+            );
+            if (!callbacks.some(containsFunction)) unknown = true;
+            node.arguments.forEach((arg, i) =>
+              walk(arg, i === 0 || (i === 1 && ts.isObjectLiteralExpression(unwrap(arg))) ? suites : inner)
+            );
+          } else {
+            const test: TestInfo = {
+              name,
+              tags,
+              suiteNames: suites.map(s => s.name),
+              suiteTags: suites.flatMap(s => s.tags),
+            };
+            if (template || suites.some(s => s.template)) test.nameUnknown = true;
+            tests.push(test);
+            node.arguments.forEach(arg => walk(arg, suites));
+          }
+          return;
+        }
+      }
+    }
+    ts.forEachChild(node, child => walk(child, suites));
+  };
+
+  walk(file, []);
+  return unknown ? null : tests;
+}
+
+/**
+ * Tests in a spec: parsed with TypeScript when the project has a usable copy; otherwise parseSpecFile,
+ * except for JSX/TSX specs, which it can't read reliably (null: include the spec unfiltered).
+ */
+export function parseSpec(
+  source: string,
+  fileName: string,
+  ts: unknown
+): TestInfo[] | null {
+  if (isUsableTypeScript(ts)) {
+    try {
+      return parseSpecFileWithTypeScript(ts, source, fileName);
+    } catch {
+      // A TypeScript build whose API differs from the one used here: fall back to the scanner.
+    }
+  }
   if (/\.[jt]sx$/i.test(fileName)) return null;
   return parseSpecFile(source);
 }

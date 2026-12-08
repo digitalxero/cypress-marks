@@ -59,7 +59,13 @@
     "url": "https://github.com/digitalxero/cypress-marks"
   },
   "peerDependencies": {
-    "cypress": ">=10.0.0"
+    "cypress": ">=10.0.0",
+    "typescript": "*"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

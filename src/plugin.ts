@@ -45,6 +45,17 @@ function log(config: Cypress.PluginConfigOptions, message: string): void {
   }
 }
 
+// TypeScript is an optional peer dependency; parseSpec checks the loaded module is usable.
+let typeScript: Promise<unknown> | undefined;
+
+function loadTypeScript(): Promise<unknown> {
+  typeScript ??= import('typescript').then(
+    m => (m as { default?: unknown }).default ?? m,
+    () => null
+  );
+  return typeScript;
+}
+
 /**
  * Extract test metadata from a spec file.
  */
@@ -54,7 +65,7 @@ async function extractTestMetadata(
   try {
     const fs = await import('fs');
     const source = fs.readFileSync(specPath, 'utf8');
-    return parseSpec(source, specPath);
+    return parseSpec(source, specPath, await loadTypeScript());
   } catch {
     return null;
   }
@@ -76,7 +87,8 @@ function testMatchesFilters(
   const fullName = [...test.suiteNames, test.name].join(' ');
 
   // If we have path specs, check if test matches any (OR logic between specs)
-  if (pathSpecs && pathSpecs.length > 0) {
+  // A name that isn't known until runtime can't be ruled out by name.
+  if (pathSpecs && pathSpecs.length > 0 && !test.nameUnknown) {
     let pathMatches = false;
     for (const spec of pathSpecs) {
       if (matchesTest(test.suiteNames, test.name, spec)) {
@@ -98,7 +110,7 @@ function testMatchesFilters(
   }
 
   // If we have a tests filter, the test must match it (AND with path)
-  if (testsExpr) {
+  if (testsExpr && !test.nameUnknown) {
     const nameMatcher = createNameMatcher(fullName);
     if (!testsExpr.evaluate(nameMatcher)) {
       return false;

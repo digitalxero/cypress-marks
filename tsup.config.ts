@@ -11,7 +11,7 @@ export default defineConfig({
   sourcemap: true,
   splitting: false,
   treeshake: true,
-  external: ['cypress', 'find-test-names', 'globby'],
+  external: ['cypress', 'find-test-names', 'globby', 'typescript'],
   outExtension({ format }) {
     return {
       js: format === 'cjs' ? '.cjs' : '.js',

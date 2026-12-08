@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 
-import { extractTagsFromConfig, parseSpec, parseSpecFile } from '../../src/spec-parser';
+import ts from 'typescript';
+import {
+  extractTagsFromConfig,
+  parseSpec,
+  parseSpecFile,
+  parseSpecFileWithTypeScript,
+} from '../../src/spec-parser';
 
 describe('extractTagsFromConfig', () => {
   it('should extract single tag with single quotes', () => {
@@ -210,9 +216,12 @@ describe('parseSpecFile', () => {
   });
 });
 
-describe('parseSpecFile scope tracking', () => {
-  const parse = parseSpecFile;
+const PARSERS = [
+  ['heuristic', (source: string) => parseSpecFile(source)],
+  ['typescript', (source: string) => parseSpecFileWithTypeScript(ts, source, 'spec.cy.tsx')],
+] as const;
 
+describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
   const suiteTagsByTest = (source: string) =>
     Object.fromEntries((parse(source) ?? []).map(t => [t.name, t.suiteTags]));
 
@@ -448,16 +457,133 @@ describe('parseSpecFile scope tracking', () => {
   });
 });
 
+describe('typescript parser with JSX', () => {
+  const parse = (source: string) => parseSpecFileWithTypeScript(ts, source, 'spec.cy.tsx');
+
+  it.each([
+    ['a self-closing tag before an expression', '<><Header user={user} />{show && <Footer />}</>'],
+    ['an apostrophe and a quoted fallback', "<p>You're signed in as {user.name || 'Guest'}</p>"],
+    ['a parenthesis in text', '<h2>1) Contact details</h2>'],
+    ['a URL in text', '<p>see http://example.com</p>'],
+  ])('keeps suite tags with %s', (_label, jsx) => {
+    const source = `
+      describe('A', { tags: ['@a'] }, (): void => {
+        const page = ${jsx};
+        it('a', () => cy.mount(page));
+      });
+      describe('B', () => { it('b', () => {}); });
+    `;
+    expect(parse(source)?.map(t => [t.name, t.suiteNames, t.suiteTags])).toEqual([
+      ['a', ['A'], ['@a']],
+      ['b', ['B'], []],
+    ]);
+  });
+});
+
 describe('parseSpec', () => {
   const source = "describe('A', { tags: ['@a'] }, () => { it('a', () => {}); });";
 
-  it('parses JS and TS specs', () => {
-    expect(parseSpec(source, 'a.cy.ts')).toEqual(parseSpecFile(source));
-    expect(parseSpec(source, 'a.cy.js')).toEqual(parseSpecFile(source));
+  it('uses TypeScript when available', () => {
+    expect(parseSpec(source, 'a.cy.tsx', ts)).toEqual([
+      { name: 'a', tags: [], suiteNames: ['A'], suiteTags: ['@a'] },
+    ]);
   });
 
-  it('includes JSX and TSX specs unfiltered', () => {
-    expect(parseSpec(source, 'a.cy.tsx')).toBeNull();
-    expect(parseSpec(source, 'a.cy.jsx')).toBeNull();
+  it('falls back to the heuristic parser without TypeScript', () => {
+    expect(parseSpec(source, 'a.cy.ts', null)).toEqual(parseSpecFile(source));
+  });
+
+  it('falls back to the heuristic parser when the TypeScript module lacks the API', () => {
+    expect(parseSpec(source, 'a.cy.ts', { version: '99.0.0' })).toEqual(parseSpecFile(source));
+    expect(parseSpec(source, 'a.cy.tsx', {})).toBeNull();
+  });
+
+  it('falls back to the heuristic parser when TypeScript throws', () => {
+    const partial = { ...ts, ScriptTarget: undefined };
+    expect(parseSpec(source, 'a.cy.ts', partial)).toEqual(parseSpecFile(source));
+  });
+
+  it('includes JSX and TSX specs unfiltered without TypeScript', () => {
+    expect(parseSpec(source, 'a.cy.tsx', null)).toBeNull();
+    expect(parseSpec(source, 'a.cy.jsx', null)).toBeNull();
+  });
+});
+
+describe('typescript parser contract', () => {
+  const parse = (source: string) => parseSpecFileWithTypeScript(ts, source, 'spec.cy.ts');
+
+  it.each([
+    ['as', "{ tags: ['@a'] as string[] }"],
+    ['satisfies', "{ tags: ['@a'] } satisfies object"],
+    ['as const', "{ tags: ['@a'] as const }"],
+    ['a quoted key', "{ 'tags': ['@a'] }"],
+  ])('reads tags written with %s', (_label, config) => {
+    expect(parse(`it('a', ${config}, () => {});`)?.[0].tags).toEqual(['@a']);
+  });
+
+  it('recognizes describe and it called on globalThis', () => {
+    const source = `
+      globalThis.describe('S', { tags: ['@s'] }, () => {
+        globalThis.it('a', () => {});
+      });
+    `;
+    expect(parse(source)).toEqual([
+      { name: 'a', tags: [], suiteNames: ['S'], suiteTags: ['@s'] },
+    ]);
+  });
+
+  it('ignores pending tests with only a name', () => {
+    expect(parse("it('todo');\nit('a', () => {});")?.map(t => t.name)).toEqual(['a']);
+  });
+
+  it('returns null when a test has a computed name', () => {
+    const source = `
+      it('todo');
+      for (const role of ['admin']) {
+        it('opens for ' + role, { tags: ['@smoke'] }, () => {});
+      }
+    `;
+    expect(parse(source)).toBeNull();
+  });
+
+  it('only puts the callback inside the suite', () => {
+    const source = `
+      describe('S', { tags: ['@a'], retries: (it('outside', () => {}), 0) }, () => {
+        it('inside', () => {});
+      });
+    `;
+    expect(parse(source)?.map(t => [t.name, t.suiteTags])).toEqual([
+      ['outside', []],
+      ['inside', ['@a']],
+    ]);
+  });
+
+  it.each([
+    ['composed tags', "it('a', { tags: ['@smoke'].concat(extra) }, () => {});"],
+    ['tags from a variable', "it('a', { tags: TAGS }, () => {});"],
+    ['shorthand tags', "it('a', { tags }, () => {});"],
+    ['a spread config', "it('a', { ...config }, () => {});"],
+  ])('returns null for %s', (_label, source) => {
+    expect(parse(source)).toBeNull();
+  });
+
+  it('flags a template name with an interpolation as unknown, keeping its tags', () => {
+    const source = "describe(`Suite ${env}`, { tags: ['@s'] }, () => { it('a', () => {}); });";
+    expect(parse(source)).toEqual([
+      { name: 'a', tags: [], suiteNames: ['Suite ${env}'], suiteTags: ['@s'], nameUnknown: true },
+    ]);
+  });
+
+  it('keeps a plain template name', () => {
+    expect(parse('it(`plain`, () => {});')?.map(t => t.name)).toEqual(['plain']);
+  });
+
+  it.each([
+    ['a wrapped callback', 'wrap(() => { it(\'a\', () => {}); })'],
+    ['a bound callback', 'function () { it(\'a\', () => {}); }.bind(this)'],
+    ['a conditional callback', "live ? () => it('a', fn) : () => it('a', fn)"],
+  ])('scopes tests in %s to the suite', (_label, callback) => {
+    const source = `describe('S', { tags: ['@s'] }, ${callback});`;
+    expect(parse(source)?.every(t => t.suiteTags.includes('@s'))).toBe(true);
   });
 });
