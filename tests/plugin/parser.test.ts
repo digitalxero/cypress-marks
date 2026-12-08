@@ -418,6 +418,10 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
     ['after postfix ++ and a division operator', 'let n = 1;\nn++ / /}/.source.length;'],
     ['after postfix -- and a division operator', 'let n = 1;\nn-- / /}/.source.length;'],
     ['after a prefix ++', '++/}/.lastIndex;'],
+    ['after return and a prefix ++', 'before(() => { return ++/}/.lastIndex; });'],
+    ['after typeof and a prefix ++', 'before(() => { const n = typeof ++/}/.lastIndex; });'],
+    ['after void and a prefix --', 'before(() => { void --/}/.lastIndex; });'],
+    ['after a prefix ++ at a line start', 'let n = 1;\nn\n++/}/.lastIndex;'],
     ['after a binary and a unary +', 'const x = 1 + + /}/.source.length;'],
   ])('reads a regex %s', (_label, statement) => {
     const source = `
@@ -428,6 +432,27 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
       describe('B', () => { it('b', () => {}); });
     `;
     expect(suiteTagsByTest(source)).toEqual({ wanted: ['@smoke'], b: [] });
+  });
+
+  it('returns null when ++ follows parentheses before a slash', () => {
+    const source = `
+      describe('S', { tags: ['@smoke'] }, () => {
+        before(() => { if (ready) ++/}/.lastIndex; });
+        it('wanted', () => {});
+      });
+    `;
+    expect(parseSpecFile(source)).toBeNull();
+  });
+
+  it('reads division after a postfix ++ on an element', () => {
+    const source = `
+      describe('S', { tags: ['@smoke'] }, () => {
+        const a = [1];
+        a[0]++ / (/}/.source.length);
+        it('wanted', () => {});
+      });
+    `;
+    expect(suiteTagsByTest(source)).toEqual({ wanted: ['@smoke'] });
   });
 
   it('reads division after a regex literal', () => {

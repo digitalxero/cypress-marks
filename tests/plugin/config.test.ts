@@ -120,6 +120,9 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     ['a regex after for await (...)', 'before(async () => {\n  for await (const line of []) /}/.test(line);\n});'],
     ['a regex after a division operator', 'const x = 1 / /}/.source.length;'],
     ['a regex after postfix ++ and a division operator', 'let n = 1;\nn++ / /}/.source.length;'],
+    ['a regex after return and a prefix ++', 'before(() => { return ++/}/.lastIndex; });'],
+    ['a regex after typeof and a prefix ++', 'before(() => { const n = typeof ++/}/.lastIndex; });'],
+    ['a prefix ++ after a condition, which the scanner leaves unfiltered', 'before(() => { if (ready) ++/}/.lastIndex; });'],
     ['division after a for property and await', 'before(async () => {\n  ({ for: 0 }).for\n  await (1) / (/}/.source.length);\n});'],
   ])('keeps a matching spec with %s, with and without TypeScript', async (_label, statement) => {
     await writeFile(join(projectRoot, 'regex.cy.js'), `
