@@ -594,6 +594,13 @@ describe('typescript parser contract', () => {
     expect(parse(source)).toBeNull();
   });
 
+  it.each([
+    ['a test', "it('t', ...[{ tags: ['@a'] }, () => {}]);"],
+    ['a suite', "describe('S', ...[{ tags: ['@a'] }, () => { it('t', () => {}); }]);"],
+  ])('returns null for %s with spread arguments', (_label, source) => {
+    expect(parse(source)).toBeNull();
+  });
+
   it('scopes tests in a wrapper given only inline functions', () => {
     const source = "describe('S', { tags: ['@s'] }, wrap(() => { it('t', () => {}); }, { retries: 2 }));";
     expect(parse(source)?.[0].suiteTags).toEqual(['@s']);

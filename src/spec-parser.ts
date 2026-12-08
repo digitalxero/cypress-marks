@@ -472,6 +472,8 @@ export function parseSpecFileWithTypeScript(
           // With three or more arguments the second is the config; with two it is the callback.
           const configIndex = node.arguments.length >= 3 ? 1 : -1;
           const tags = tagsOf(configIndex === 1 ? configArg : undefined, configIndex === 1);
+          // A spread argument (`it('t', ...args)`) hides the runtime argument positions.
+          if (node.arguments.some(arg => ts.isSpreadElement(arg))) unknown = true;
           if (keyword === 'describe' || keyword === 'context') {
             // The name and config are evaluated outside the suite; the callback (however wrapped) inside.
             const inner = [...suites, { name, tags, template }];
