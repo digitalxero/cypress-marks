@@ -173,6 +173,8 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     ['a regex after typeof and a prefix ++', 'before(() => { const n = typeof ++/}/.lastIndex; });'],
     ['a prefix ++ after a condition, which the scanner leaves unfiltered', 'before(() => { if (ready) ++/}/.lastIndex; });'],
     ['division after a for property and await', 'before(async () => {\n  ({ for: 0 }).for\n  await (1) / (/}/.source.length);\n});'],
+    ['a regex after <', 'const ok = 1 < /}/.source.length;'],
+    ['a regex after <<', 'const ok = 1 << /}/.source.length;'],
   ])('keeps a matching spec with %s, with and without TypeScript', async (_label, statement) => {
     await writeFile(join(projectRoot, 'regex.cy.js'), `
       describe('S', { tags: ['@smoke'] }, () => {
@@ -184,6 +186,19 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     expect((await plugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
     const scannerPlugin = await pluginWithoutTypeScript();
     expect((await scannerPlugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+  });
+  it('keeps a sibling suite\'s test when a regex opening brace is read as code, with and without TypeScript', async () => {
+    await writeFile(join(projectRoot, 'regex.cy.js'), `
+      describe('A', { tags: ['@a'] }, () => {
+        const ok = 1 < /{/.source.length;
+        it('one', () => {});
+      });
+      describe('B', () => { it('wanted', () => {}); });
+    `);
+    const notA = { env: { tags: 'not @a', marksFilterSpecs: true } };
+    expect((await plugin(vi.fn(), config(notA))).specPattern).toContain(join(projectRoot, 'regex.cy.js'));
+    const scannerPlugin = await pluginWithoutTypeScript();
+    expect((await scannerPlugin(vi.fn(), config(notA))).specPattern).toContain(join(projectRoot, 'regex.cy.js'));
   });
 });
 

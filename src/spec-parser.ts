@@ -188,6 +188,21 @@ export function maskNonCode(source: string, onUncertain?: () => void): string {
   return out.join('');
 }
 
+/**
+ * Whether every bracket in masked code closes in order. When masking misreads a literal (a regex
+ * read as division, JSX text), a stray bracket can move a suite's end, so the spec is kept instead.
+ */
+function bracketsBalance(code: string): boolean {
+  const stack: string[] = [];
+  for (const c of code) {
+    if (c === '{' || c === '(' || c === '[') stack.push(c);
+    else if (c === '}' || c === ')' || c === ']') {
+      if (stack.pop() !== { '}': '{', ')': '(', ']': '[' }[c]) return false;
+    }
+  }
+  return stack.length === 0;
+}
+
 /** Index of the bracket closing the one at `open` in masked code, or the end of the code. */
 function closingBracket(code: string, open: number): number {
   const [opener, closer] = code[open] === '{' ? ['{', '}'] : ['(', ')'];
@@ -308,7 +323,7 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   const code = maskNonCode(source, () => {
     uncertain = true;
   });
-  if (uncertain) return null;
+  if (uncertain || !bracketsBalance(code)) return null;
 
   const helpers = helperBodies(code);
 
@@ -356,6 +371,7 @@ export function parseSpecFile(source: string): TestInfo[] | null {
     if (keyword === 'describe' || keyword === 'context') {
       const configEnd = matchStart + match[0].length;
       const end = suiteEnd(code, matchStart, configEnd);
+      if (end >= code.length) return null;
       // A callback defined elsewhere (`describe('S', suiteTests)`): its tests can't be scoped.
       if (!/=>|\bfunction\b/.test(code.slice(configEnd, end))) return null;
       suiteStack.push({ name, tags, end });
