@@ -116,6 +116,19 @@ async function pluginWithoutTypeScript(): Promise<typeof plugin> {
 const SMOKE = { env: { tags: '@smoke', marksFilterSpecs: true } };
 
 describe('spec pre-filter keeps specs the scanner must read correctly', () => {
+  it('keeps a matching spec whose test is registered from a same-file helper', async () => {
+    await writeFile(join(projectRoot, 'helper.cy.js'), `
+      describe('Checkout', { tags: ['@smoke'] }, () => {
+        checkoutCases();
+      });
+      function checkoutCases() {
+        it('pays by card', () => {});
+      }
+    `);
+    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true } }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.js')]);
+  });
+
   it.each([
     ['a regex after for await (...)', 'before(async () => {\n  for await (const line of []) /}/.test(line);\n});'],
     ['a regex after a division operator', 'const x = 1 / /}/.source.length;'],

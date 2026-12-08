@@ -434,6 +434,14 @@ describe.each(PARSERS)('%s parser scope tracking', (_name, parse) => {
     expect(suiteTagsByTest(source)).toEqual({ wanted: ['@smoke'], b: [] });
   });
 
+  it.each([
+    ['a function declared after the suite', "describe('S', { tags: ['@smoke'] }, () => {\n  cases();\n});\nfunction cases() {\n  it('wanted', () => {});\n}"],
+    ['an arrow helper', "const cases = () => it('wanted', () => {});\ndescribe('S', { tags: ['@smoke'] }, () => { cases(); });"],
+    ['a top-level loop', "['a'].forEach(() => {\n  it('wanted', () => {});\n});"],
+  ])('returns null for a test registered from %s outside every suite', (_label, source) => {
+    expect(parseSpecFile(source)).toBeNull();
+  });
+
   it('returns null when ++ follows parentheses before a slash', () => {
     const source = `
       describe('S', { tags: ['@smoke'] }, () => {
