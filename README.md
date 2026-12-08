@@ -343,15 +343,22 @@ npx cypress run --env tags='@smoke',marksFilterSpecs=true
 - Dynamic test generation (tests created at runtime) cannot be detected
 - The parser handles standard `describe`/`context`/`it`/`specify` syntax with `{ tags: [] }` config
 
-**Specs that are always included:** when the scanner can't tell which suite a test belongs to, it keeps the spec, and its tests are filtered in the browser instead. That happens for:
+**Parsers:** when the project has `typescript` installed, specs are parsed with its compiler API (TypeScript 4.0 through 6.x). Otherwise a built-in scanner reads them.
 
-- `.cy.jsx` and `.cy.tsx` specs. JSX text can hold quotes, slashes and stray brackets, so these are never pre-filtered.
+- TypeScript 7 has no JavaScript compiler API (`createSourceFile`), so with TypeScript 7 the scanner is used.
+- If TypeScript reports parse errors for a spec, for example syntax newer than the installed version, that spec falls back to the scanner.
+- With `marksDebug=true`, the plugin logs which parser it uses and each spec that falls back, with the reason.
+- The two parsers can give different answers for the same spec. Some specs the TypeScript parser keeps can be excluded by the scanner even though they have a matching test, the same as on earlier releases. Examples are a config held in a variable, a tags constant such as `[TAGS.SMOKE]`, a config object nested more than one level deep, and a template-literal test name filtered with `tests`.
+
+**Specs that are always included:** when the parser can't tell which suite a test belongs to, it keeps the spec, and its tests are filtered in the browser instead. That happens for:
+
+- `.cy.jsx` and `.cy.tsx` specs when the scanner is used. JSX text can hold quotes, slashes and stray brackets, so the scanner never pre-filters these.
 - A suite callback defined elsewhere (`describe('S', suiteTests)`).
 - Tests registered from a helper function (a named function, an arrow or function stored in a variable or object property, or a method), since the helper may run inside any suite.
 - Tests registered outside every suite from inside a function, block or loop.
 - Source the scanner can't read cheaply, such as a `/` after `)++` or brackets that don't balance once comments, strings and regexes are masked.
 
-JSX in a plain `.cy.js` or `.cy.ts` spec still goes through the scanner. When JSX text throws off its bracket count, the balance check keeps the spec.
+When the scanner is used, JSX in a plain `.cy.js` or `.cy.ts` spec still goes through it. When JSX text throws off its bracket count, the balance check keeps the spec.
 
 ## Comparison with pytest
 
