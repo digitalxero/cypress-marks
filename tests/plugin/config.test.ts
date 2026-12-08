@@ -101,3 +101,19 @@ describe('plugin configuration compatibility', () => {
     expect(input.env._marksPathSpecs).toBe(input.expose!._marksPathSpecs);
   });
 });
+
+describe('spec pre-filter keeps specs the scanner must read correctly', () => {
+  it.each([
+    ['a regex after for await (...)', 'before(async () => {\n  for await (const line of []) /}/.test(line);\n});'],
+    ['a regex after a division operator', 'const x = 1 / /}/.source.length;'],
+  ])('keeps a matching spec with %s', async (_label, statement) => {
+    await writeFile(join(projectRoot, 'regex.cy.js'), `
+      describe('S', { tags: ['@smoke'] }, () => {
+        ${statement}
+        it('wanted', () => {});
+      });
+    `);
+    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true } }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'regex.cy.js')]);
+  });
+});
