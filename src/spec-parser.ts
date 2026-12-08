@@ -213,11 +213,12 @@ function closingBracket(code: string, open: number): number {
 }
 
 // Starts of functions that can be called later from anywhere (type parameters and one level of
-// parentheses in parameters allowed): a named `function f(`, `f = (...) =>`,
-// `f = function`, or an object/class method `f(...) {`. A named function passed straight to a call
+// parentheses in parameters allowed): a named `function f(`, `f = (...) =>` or `f: (...) =>`,
+// `f = function` or `f: function` (either may be wrapped in parentheses), or an object/class
+// method `f(...) {`. A named function passed straight to a call
 // (`describe('S', function suite() {...})`) is excluded by the caller.
 const HELPER_HEAD =
-  /\bfunction\b\s*\*?\s*[\w$]+\s*(?:<[^()]*?>\s*)?\(|[\w$\]]\s*=\s*(?:async\s*)?(?:function\b|(?:<[^()]*?>\s*)?(?:\((?:[^()]|\([^()]*\))*\)|[\w$]+)(?:\s*:\s*[\w$<>[\]., |]+)?\s*=>)|[{,;]\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*(?:<[^()]*?>\s*)?\((?:[^()]|\([^()]*\))*\)(?:\s*:\s*[\w$<>[\]., |]+)?\s*\{/g;
+  /\bfunction\b\s*\*?\s*[\w$]+\s*(?:<[^()]*?>\s*)?\(|[\w$\]]\s*[=:](?!=)\s*\(?\s*(?:async\s*)?(?:function\b|(?:<[^()]*?>\s*)?(?:\((?:[^()]|\([^()]*\))*\)|[\w$]+)(?:\s*:\s*[\w$<>[\]., |]+)?\s*=>)|[{,;]\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*(?:<[^()]*?>\s*)?\((?:[^()]|\([^()]*\))*\)(?:\s*:\s*[\w$<>[\]., |]+)?\s*\{/g;
 
 /**
  * Body ranges of helper functions in masked code: functions that aren't passed straight to a call,

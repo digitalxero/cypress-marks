@@ -135,6 +135,22 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.ts')]);
   });
 
+  it.each([
+    ['a property-valued arrow', 'const lib = {\n          cardCases: () => { it(\'wanted\', () => {}); }\n        };', 'lib.cardCases();'],
+    ['a parenthesized arrow', 'const cardCases = (() => { it(\'wanted\', () => {}); });', 'cardCases();'],
+    ['a parenthesized function', 'const cardCases = (function () { it(\'wanted\', () => {}); });', 'cardCases();'],
+    ['a property-valued function', 'const lib = { cardCases: function () { it(\'wanted\', () => {}); } };', 'lib.cardCases();'],
+  ])('keeps a matching spec whose test is registered from %s declared inside a suite', async (_label, helper, call) => {
+    await writeFile(join(projectRoot, 'helper.cy.js'), `
+      describe('Checkout', () => {
+        ${helper}
+        describe('Card', { tags: ['@smoke'] }, () => { ${call} });
+      });
+    `);
+    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true } }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'helper.cy.js')]);
+  });
+
   it('keeps a matching spec whose test is registered from a same-file helper', async () => {
     await writeFile(join(projectRoot, 'helper.cy.js'), `
       describe('Checkout', { tags: ['@smoke'] }, () => {
