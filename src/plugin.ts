@@ -12,7 +12,7 @@ import {
   type PathSpec,
   type PathFilter,
 } from './matchers/path-matcher.js';
-import { parseSpec, type TestInfo } from './spec-parser.js';
+import { describeSpecParser, parseSpec, type TestInfo } from './spec-parser.js';
 
 interface PluginOptions {
   filterSpecs?: boolean;
@@ -60,13 +60,17 @@ function loadTypeScript(): Promise<unknown> {
  * Extract test metadata from a spec file.
  */
 async function extractTestMetadata(
+  config: Cypress.PluginConfigOptions,
   specPath: string
 ): Promise<TestInfo[] | null> {
   try {
     const fs = await import('fs');
     const source = fs.readFileSync(specPath, 'utf8');
-    return parseSpec(source, specPath, await loadTypeScript());
-  } catch {
+    return parseSpec(source, specPath, await loadTypeScript(), reason =>
+      log(config, `  TypeScript could not parse ${specPath} (${reason}); using the scanner`)
+    );
+  } catch (error) {
+    log(config, `  Could not read or parse ${specPath}: ${error}`);
     return null;
   }
 }
@@ -130,7 +134,7 @@ async function specHasMatchingTests(
   pathSpecs: PathSpec[] | null,
   config: Cypress.PluginConfigOptions
 ): Promise<boolean> {
-  const tests = await extractTestMetadata(specPath);
+  const tests = await extractTestMetadata(config, specPath);
 
   if (!tests) {
     // Can't extract metadata, assume the spec should be included
@@ -206,6 +210,7 @@ async function filterSpecFiles(
   }
 
   log(config, `Found ${specFiles.length} spec files`);
+  log(config, `Spec parser: ${describeSpecParser(await loadTypeScript())}`);
 
   // Filter specs that have matching tests
   const matchingSpecs: string[] = [];

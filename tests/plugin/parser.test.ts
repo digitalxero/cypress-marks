@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import ts from 'typescript';
 import {
+  describeSpecParser,
   extractTagsFromConfig,
   parseSpec,
   parseSpecFile,
@@ -643,6 +644,38 @@ describe('parseSpec', () => {
   it('includes JSX and TSX specs unfiltered without TypeScript', () => {
     expect(parseSpec(source, 'a.cy.tsx', null)).toBeNull();
     expect(parseSpec(source, 'a.cy.jsx', null)).toBeNull();
+  });
+
+  it('does not trust a tree TypeScript recovered from parse errors, and reports why', () => {
+    // Stands in for an older TypeScript reading newer syntax (`<const T,>` on 4.x).
+    const recovering = {
+      ...ts,
+      createSourceFile: (...args: Parameters<typeof ts.createSourceFile>) =>
+        Object.assign(ts.createSourceFile(...args), { parseDiagnostics: [{}] }),
+    };
+    const reasons: string[] = [];
+    expect(parseSpec(source, 'a.cy.ts', recovering, r => reasons.push(r))).toEqual(parseSpecFile(source));
+    expect(parseSpec(source, 'a.cy.tsx', recovering, r => reasons.push(r))).toBeNull();
+    expect(reasons).toEqual([
+      `TypeScript ${ts.version} reported 1 parse error(s)`,
+      `TypeScript ${ts.version} reported 1 parse error(s)`,
+    ]);
+  });
+
+  it('reports when TypeScript throws', () => {
+    const reasons: string[] = [];
+    parseSpec(source, 'a.cy.ts', { ...ts, ScriptTarget: undefined }, r => reasons.push(r));
+    expect(reasons).toHaveLength(1);
+  });
+});
+
+describe('describeSpecParser', () => {
+  it.each([
+    [ts, `TypeScript ${ts.version}`],
+    [null, 'scanner (typescript not installed)'],
+    [{ version: '7.0.2', versionMajorMinor: '7.0' }, 'scanner (typescript 7.0.2 has no createSourceFile compiler API, as in TypeScript 7)'],
+  ])('names the parser in use', (module, expected) => {
+    expect(describeSpecParser(module)).toBe(expected);
   });
 });
 

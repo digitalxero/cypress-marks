@@ -426,6 +426,11 @@ export function parseSpecFileWithTypeScript(
         ? ts.ScriptKind.TS
         : ts.ScriptKind.JS;
   const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, kind);
+  // An error-recovered tree (syntax newer than this TypeScript) can't be trusted.
+  const diagnostics = (file as { parseDiagnostics?: unknown[] }).parseDiagnostics?.length ?? 0;
+  if (diagnostics > 0) {
+    throw new Error(`TypeScript ${ts.version} reported ${diagnostics} parse error(s)`);
+  }
   const tests: TestInfo[] = [];
   let unknown = false;
 
@@ -592,20 +597,32 @@ export function parseSpecFileWithTypeScript(
   return unknown ? null : tests;
 }
 
+/** Which parser parseSpec uses for `ts`, and why, for debug logs. */
+export function describeSpecParser(ts: unknown): string {
+  if (isUsableTypeScript(ts)) return `TypeScript ${ts.version}`;
+  if (ts == null) return 'scanner (typescript not installed)';
+  const version = (ts as { version?: unknown }).version;
+  const name = typeof version === 'string' ? `typescript ${version}` : 'typescript';
+  return `scanner (${name} has no createSourceFile compiler API, as in TypeScript 7)`;
+}
+
 /**
  * Tests in a spec: parsed with TypeScript when the project has a usable copy; otherwise parseSpecFile,
  * except for JSX/TSX specs, which it can't read reliably (null: include the spec unfiltered).
+ * `onFallback` gets the reason when TypeScript is usable but fails on this spec.
  */
 export function parseSpec(
   source: string,
   fileName: string,
-  ts: unknown
+  ts: unknown,
+  onFallback?: (reason: string) => void
 ): TestInfo[] | null {
   if (isUsableTypeScript(ts)) {
     try {
       return parseSpecFileWithTypeScript(ts, source, fileName);
-    } catch {
-      // A TypeScript build whose API differs from the one used here: fall back to the scanner.
+    } catch (error) {
+      // Parse errors, or a TypeScript build whose API differs from the one used here.
+      onFallback?.(error instanceof Error ? error.message : String(error));
     }
   }
   if (/\.[jt]sx$/i.test(fileName)) return null;

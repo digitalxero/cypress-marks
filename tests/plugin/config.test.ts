@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { plugin } from '../../src/plugin.js';
 import { parsePathSpecs } from '../../src/matchers/path-matcher.js';
@@ -215,6 +216,24 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
     expect((await plugin(vi.fn(), config(notA))).specPattern).toContain(join(projectRoot, 'regex.cy.js'));
     const scannerPlugin = await pluginWithoutTypeScript();
     expect((await scannerPlugin(vi.fn(), config(notA))).specPattern).toContain(join(projectRoot, 'regex.cy.js'));
+  });
+});
+
+describe('spec pre-filter debug logging', () => {
+  it('names the spec parser in use under marksDebug', async () => {
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args.join(' ')); });
+    try {
+      const debug = { env: { tags: '@smoke', marksFilterSpecs: true, marksDebug: true } };
+      await plugin(vi.fn(), config(debug));
+      expect(logs).toContain(`[cypress-marks] Spec parser: TypeScript ${ts.version}`);
+      logs.length = 0;
+      const scannerPlugin = await pluginWithoutTypeScript();
+      await scannerPlugin(vi.fn(), config(debug));
+      expect(logs).toContain('[cypress-marks] Spec parser: scanner (typescript not installed)');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
