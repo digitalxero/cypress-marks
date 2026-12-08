@@ -433,6 +433,30 @@ describe('parseSpecFile scope tracking', () => {
     expect(parseSpecFile(source)).toBeNull();
   });
 
+  it.each([
+    ['a function declaration', 'function cardCases() {\n  it(\'pays by card\', () => {});\n}'],
+    ['an arrow helper', "const cardCases = () => {\n  it('pays by card', () => {});\n};"],
+    ['a function expression', "const cardCases = function () {\n  it('pays by card', () => {});\n};"],
+    ['an object method', "const lib = { cardCases() {\n  it('pays by card', () => {});\n} };"],
+  ])('returns null for a test registered from %s declared inside a suite', (_label, helper) => {
+    const source = `
+      describe('Checkout', { tags: ['@slow'] }, () => {
+        ${helper}
+        describe('Card', { tags: ['@smoke'] }, () => {
+          cardCases();
+        });
+      });
+    `;
+    expect(parseSpecFile(source)).toBeNull();
+  });
+
+  it.each([
+    ['a named function expression', "describe('S', { tags: ['@s'] }, function suite() {\n  it('a', () => {});\n});"],
+    ['a callback passed to a call', "describe('S', { tags: ['@s'] }, () => {\n  ['x'].forEach(function each() {\n    it('a', () => {});\n  });\n});"],
+  ])('scopes a test in %s to the suite', (_label, source) => {
+    expect(parseSpecFile(source)).toEqual([{ name: 'a', tags: [], suiteNames: ['S'], suiteTags: ['@s'] }]);
+  });
+
   it('returns null when ++ follows parentheses before a slash', () => {
     const source = `
       describe('S', { tags: ['@smoke'] }, () => {
