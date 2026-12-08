@@ -106,6 +106,8 @@ describe('spec pre-filter keeps specs the scanner must read correctly', () => {
   it.each([
     ['a regex after for await (...)', 'before(async () => {\n  for await (const line of []) /}/.test(line);\n});'],
     ['a regex after a division operator', 'const x = 1 / /}/.source.length;'],
+    ['a regex after postfix ++ and a division operator', 'let n = 1;\nn++ / /}/.source.length;'],
+    ['division after a for property and await', 'before(async () => {\n  ({ for: 0 }).for\n  await (1) / (/}/.source.length);\n});'],
   ])('keeps a matching spec with %s', async (_label, statement) => {
     await writeFile(join(projectRoot, 'regex.cy.js'), `
       describe('S', { tags: ['@smoke'] }, () => {
