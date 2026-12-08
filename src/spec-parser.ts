@@ -20,8 +20,10 @@ const REGEX_KEYWORDS = new Set([
  * Quoted strings and regexes must close on the line they open on; otherwise the opening
  * character is treated as code. This keeps an apostrophe in JSX text, or a "/" read as a regex
  * by mistake, from masking the rest of the file.
+ *
+ * onUncertain is called when a "/" can't be read cheaply as a regex or division.
  */
-export function maskNonCode(source: string): string {
+export function maskNonCode(source: string, onUncertain?: () => void): string {
   const n = source.length;
   const out = source.split('');
   const blank = (from: number, to: number): void => {
@@ -66,11 +68,22 @@ export function maskNonCode(source: string): string {
     }
     // A division operator needs an operand next, so `a / /re/` starts a regex.
     if (out[j] === '/') return !regexEnds.has(j);
-    // Postfix `x++` / `x--` ends an operand, so a "/" after it is division.
+    // `++`/`--`: postfix after an operand (then "/" is division), else prefix (then a regex).
     if ((out[j] === '+' || out[j] === '-') && out[j - 1] === out[j]) {
       let k = j - 2;
-      while (k >= 0 && /\s/.test(out[k])) k--;
-      return !(k >= 0 && /[\w$)\]]/.test(out[k]));
+      while (k >= 0 && (out[k] === ' ' || out[k] === '\t')) k--;
+      // Postfix can't follow a line break, so `++` at a line start is prefix.
+      if (k < 0 || out[k] === '\n' || out[k] === '\r') return true;
+      if (/[\w$]/.test(out[k])) {
+        let s = k;
+        while (s >= 0 && /[\w$]/.test(out[s])) s--;
+        const word = out.slice(s + 1, k + 1).join('');
+        return out[s] !== '.' && REGEX_KEYWORDS.has(word);
+      }
+      if (out[k] === ']') return false;
+      // `(x)++` vs `if (c) ++`: too costly to tell apart, so the caller keeps the spec.
+      if (out[k] === ')') onUncertain?.();
+      return out[k] !== ')';
     }
     // TypeScript's non-null `x!` / `f()!` is an operand, so a "/" after it is division.
     if (out[j] === '!' && j > 0 && /[\w$)\]]/.test(out[j - 1])) return false;
@@ -239,7 +252,11 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   const testPattern = /\b(describe|context|it|specify)(?:\.skip|\.only)?\s*\(\s*(['"`])(.+?)\2\s*(?:,\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}))?\s*,/g;
 
   // Scopes are found on the masked copy; names and configs are read from the source.
-  const code = maskNonCode(source);
+  let uncertain = false;
+  const code = maskNonCode(source, () => {
+    uncertain = true;
+  });
+  if (uncertain) return null;
 
   let match;
   while ((match = testPattern.exec(source)) !== null) {
