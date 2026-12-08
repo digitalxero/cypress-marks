@@ -199,6 +199,55 @@ function closingBracket(code: string, open: number): number {
   return code.length;
 }
 
+// Starts of functions that can be called later from anywhere: a named `function f(`, `f = (...) =>`,
+// `f = function`, or an object/class method `f(...) {`. A named function passed straight to a call
+// (`describe('S', function suite() {...})`) is excluded by the caller.
+const HELPER_HEAD =
+  /\bfunction\b\s*\*?\s*[\w$]+\s*\(|[\w$\]]\s*=\s*(?:async\s*)?(?:function\b|(?:\([^()]*\)|[\w$]+)(?:\s*:\s*[\w$<>[\]., |]+)?\s*=>)|[{,;]\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|with|function)\b)[\w$]+\s*\([^()]*\)\s*\{/g;
+
+/**
+ * Body ranges of helper functions in masked code: functions that aren't passed straight to a call,
+ * so they may run inside any suite and the tests they register have an unknown scope.
+ */
+function helperBodies(code: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const m of code.matchAll(HELPER_HEAD)) {
+    const at = m.index ?? 0;
+    if (m[0].startsWith('function')) {
+      let k = at - 1;
+      while (k >= 0 && /\s/.test(code[k])) k--;
+      if (code[k] === '(' || code[k] === ',') continue;
+    }
+    const end = at + m[0].length;
+    if (m[0].endsWith('{')) {
+      ranges.push([end - 1, closingBracket(code, end - 1)]);
+    } else if (m[0].endsWith('=>')) {
+      let k = end;
+      while (k < code.length && /\s/.test(code[k])) k++;
+      if (code[k] === '{') {
+        ranges.push([k, closingBracket(code, k)]);
+      } else {
+        // A concise body runs to the first `,`, `;` or closer outside brackets, or a blank line.
+        let depth = 0;
+        let j = k;
+        for (; j < code.length; j++) {
+          const c = code[j];
+          if ('([{'.includes(c)) depth++;
+          else if (')]}'.includes(c) && --depth < 0) break;
+          else if (depth === 0 && (c === ',' || c === ';')) break;
+        }
+        ranges.push([k, j]);
+      }
+    } else {
+      // `function name(...)` / `= function (...)`: the body follows the parameter list.
+      const paren = code.indexOf('(', m[0].startsWith('function') ? at : at + m[0].length - 1);
+      const body = code.indexOf('{', closingBracket(code, paren));
+      if (body >= 0) ranges.push([body, closingBracket(code, body)]);
+    }
+  }
+  return ranges;
+}
+
 // The callback head up to its body: `() =>`, `async (done) =>`, `x =>`, `function name(...)`.
 const CALLBACK_HEAD = /^\s*(?:async\s*)?(?:(?:\([^()]*\)|[\w$]+)\s*=>|function\b[^(]*\([^()]*\))\s*/;
 
@@ -260,6 +309,8 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   });
   if (uncertain) return null;
 
+  const helpers = helperBodies(code);
+
   // Bracket depth of the masked code, advanced as matches move forward.
   let depth = 0;
   let depthPos = 0;
@@ -286,6 +337,9 @@ export function parseSpecFile(source: string): TestInfo[] | null {
     while (suiteStack.length > 0 && suiteStack[suiteStack.length - 1].end < matchStart) {
       suiteStack.pop();
     }
+
+    // A call in a helper's body runs wherever the helper is called, so its suite is unknown.
+    if (helpers.some(([from, to]) => matchStart > from && matchStart < to)) return null;
 
     // Outside every suite, a call nested in a function, block or argument list may be run from
     // inside a suite (`function cases() { it(...) }`), so its scope can't be known.
