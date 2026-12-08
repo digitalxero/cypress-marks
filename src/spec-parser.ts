@@ -331,35 +331,107 @@ export function parseSpecFileWithTypeScript(
     return node;
   };
 
-  // Tags from a literal config; a `tags` value that isn't a literal list makes the spec unknown.
-  const tagsOf = (arg: TsExpression | undefined): string[] => {
+  // A property's name when it is known statically: `tags`, `'tags'`, `['tags']`, `[\`tags\`]`.
+  const staticName = (name: TsNode): string | undefined => {
+    if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) {
+      return name.text;
+    }
+    if (ts.isComputedPropertyName(name)) {
+      const key = unwrap(name.expression);
+      if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
+    }
+    return undefined;
+  };
+
+  /**
+   * Tags from the config argument. Anything that could supply tags the parser can't read makes
+   * the spec unknown: a non-literal config, a spread, `{ tags }`, a `tags` getter/setter/method,
+   * a dynamic computed key, or a `tags` value that isn't a literal list.
+   */
+  const tagsOf = (arg: TsExpression | undefined, isConfig: boolean): string[] => {
     const config = arg && unwrap(arg);
-    if (!config || !ts.isObjectLiteralExpression(config)) return [];
-    // `{ tags }` or `{ ...config }`: the tags can't be read here.
-    if (
-      config.properties.some(
-        p =>
-          ts.isSpreadAssignment(p) ||
-          (ts.isShorthandPropertyAssignment(p) && p.name.text === 'tags')
-      )
-    ) {
-      unknown = true;
+    if (!config) return [];
+    if (!ts.isObjectLiteralExpression(config)) {
+      if (isConfig) unknown = true;
       return [];
     }
-    const prop = config.properties.find(
-      p =>
-        ts.isPropertyAssignment(p) &&
-        (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
-        p.name.text === 'tags'
-    );
-    if (!prop || !ts.isPropertyAssignment(prop)) return [];
-    const list = unwrap(prop.initializer);
+    let list: TsExpression | undefined;
+    for (const p of config.properties) {
+      if (ts.isSpreadAssignment(p)) {
+        unknown = true;
+        return [];
+      }
+      const name = p.name && staticName(p.name);
+      if (name === undefined && p.name) {
+        // A dynamic computed key may be `tags`.
+        unknown = true;
+        return [];
+      }
+      if (name !== 'tags') continue;
+      if (!ts.isPropertyAssignment(p)) {
+        // `{ tags }`, `get tags()`, `set tags(v)`, `tags() {}`
+        unknown = true;
+        return [];
+      }
+      list = unwrap(p.initializer); // the last `tags` wins, as at runtime
+    }
+    if (!list) return [];
     const elements = ts.isArrayLiteralExpression(list) ? list.elements.map(unwrap) : [];
     if (!ts.isArrayLiteralExpression(list) || !elements.every(ts.isStringLiteralLike)) {
       unknown = true;
       return [];
     }
     return elements.map(e => e.text).filter(tag => tag.startsWith('@'));
+  };
+
+  /**
+   * Whether a suite argument may hold a callback defined elsewhere, whose tests can't be scoped:
+   * a reference (`cases`, `obj.fn`, `fn.bind(this)`), either branch of a conditional, or a
+   * wrapper call given one (`wrap(cases, { setup: () => {} })`). Inline functions are resolved.
+   */
+  const hasUnresolvedCallback = (arg: TsExpression): boolean => {
+    const node = unwrap(arg);
+    if (ts.isFunctionLike(node)) return false;
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isNumericLiteral(node) ||
+      ts.isTemplateExpression(node) ||
+      ts.isRegularExpressionLiteral(node) ||
+      [
+        ts.SyntaxKind.TrueKeyword,
+        ts.SyntaxKind.FalseKeyword,
+        ts.SyntaxKind.NullKeyword,
+        ts.SyntaxKind.ThisKeyword,
+      ].includes(node.kind) ||
+      (ts.isIdentifier(node) && node.text === 'undefined')
+    ) {
+      return false;
+    }
+    if (ts.isConditionalExpression(node)) {
+      return hasUnresolvedCallback(node.whenTrue) || hasUnresolvedCallback(node.whenFalse);
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.some(
+        p =>
+          ts.isSpreadAssignment(p) ||
+          ts.isShorthandPropertyAssignment(p) ||
+          (ts.isPropertyAssignment(p) && hasUnresolvedCallback(p.initializer))
+      );
+    }
+    if (ts.isArrayLiteralExpression(node)) return node.elements.some(hasUnresolvedCallback);
+    if (ts.isCallExpression(node)) {
+      // `function () {...}.bind(this)`: a method called on an inline function.
+      const callee = unwrap(node.expression);
+      if (ts.isPropertyAccessExpression(callee) && ts.isFunctionLike(unwrap(callee.expression))) {
+        return node.arguments.some(hasUnresolvedCallback);
+      }
+      // A wrapper's suite body must be an inline function among its arguments.
+      return (
+        !node.arguments.some(a => ts.isFunctionLike(unwrap(a))) ||
+        node.arguments.some(hasUnresolvedCallback)
+      );
+    }
+    return true;
   };
 
   const containsFunction = (node: TsNode): boolean =>
@@ -395,17 +467,19 @@ export function parseSpecFileWithTypeScript(
         } else if (node.arguments.length >= 2) {
           // A template with ${...}: its tags are known, its runtime name isn't.
           const name = template ? nameArg.getText(file).slice(1, -1) : nameArg.text;
-          const tags = tagsOf(configArg);
+          // With three or more arguments the second is the config; with two it is the callback.
+          const configIndex = node.arguments.length >= 3 ? 1 : -1;
+          const tags = tagsOf(configIndex === 1 ? configArg : undefined, configIndex === 1);
           if (keyword === 'describe' || keyword === 'context') {
             // The name and config are evaluated outside the suite; the callback (however wrapped) inside.
             const inner = [...suites, { name, tags, template }];
             // A callback defined elsewhere (`describe('S', suiteTests)`): its tests can't be scoped.
-            const callbacks = node.arguments.filter(
-              (arg, i) => i > 0 && !(i === 1 && ts.isObjectLiteralExpression(unwrap(arg)))
-            );
-            if (!callbacks.some(containsFunction)) unknown = true;
+            const callbacks = node.arguments.filter((_arg, i) => i > 0 && i !== configIndex);
+            if (!callbacks.some(containsFunction) || callbacks.some(hasUnresolvedCallback)) {
+              unknown = true;
+            }
             node.arguments.forEach((arg, i) =>
-              walk(arg, i === 0 || (i === 1 && ts.isObjectLiteralExpression(unwrap(arg))) ? suites : inner)
+              walk(arg, i === 0 || i === configIndex ? suites : inner)
             );
           } else {
             const test: TestInfo = {

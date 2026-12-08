@@ -538,6 +538,53 @@ describe('typescript parser contract', () => {
   const parse = (source: string) => parseSpecFileWithTypeScript(ts, source, 'spec.cy.ts');
 
   it.each([
+    ['an identifier', "const config = { tags: ['@a'] };\nit('t', config, () => {});"],
+    ['a suite identifier', "const config = { tags: ['@a'] };\ndescribe('S', config, () => { it('t', () => {}); });"],
+    ['a call', "it('t', makeConfig(), () => {});"],
+  ])('returns null for a non-literal config: %s', (_label, source) => {
+    expect(parse(source)).toBeNull();
+  });
+
+  it('reads a two-argument call\'s second argument as the callback, not the config', () => {
+    expect(parse("it('t', () => {});")?.[0].tags).toEqual([]);
+  });
+
+  it.each([
+    ['a computed string key', "{ ['tags']: ['@a'] }"],
+    ['a computed template key', '{ [`tags`]: [\'@a\'] }'],
+    ['the last of two tags keys', "{ tags: ['@b'], ['tags']: ['@a'] }"],
+  ])('reads tags written with %s', (_label, cfg) => {
+    expect(parse(`it('t', ${cfg}, () => {});`)?.[0].tags).toEqual(['@a']);
+  });
+
+  it.each([
+    ['a getter', "{ get tags() { return ['@a']; } }"],
+    ['a setter', '{ set tags(v) {} }'],
+    ['a method', "{ tags() { return ['@a']; } }"],
+    ['a dynamic computed key', '{ [key]: [] }'],
+    ['a dynamic key after literal tags', "{ tags: ['@a'], [key]: ['@b'] }"],
+  ])('returns null for tags that may come from %s', (_label, cfg) => {
+    expect(parse(`it('t', ${cfg}, () => {});`)).toBeNull();
+  });
+
+  it.each([
+    ['a conditional with a named branch', 'true ? cases : () => {}'],
+    ['a wrapper given a named callback', 'wrap(cases, { setup: () => {} })'],
+    ['a wrapper with no inline body', 'makeSuite()'],
+  ])('returns null for a suite callback from %s', (_label, callback) => {
+    const source = `
+      function cases() { it('t', () => {}); }
+      describe('S', { tags: ['@s'] }, ${callback});
+    `;
+    expect(parse(source)).toBeNull();
+  });
+
+  it('scopes tests in a wrapper given only inline functions', () => {
+    const source = "describe('S', { tags: ['@s'] }, wrap(() => { it('t', () => {}); }, { retries: 2 }));";
+    expect(parse(source)?.[0].suiteTags).toEqual(['@s']);
+  });
+
+  it.each([
     ['as', "{ tags: ['@a'] as string[] }"],
     ['satisfies', "{ tags: ['@a'] } satisfies object"],
     ['as const', "{ tags: ['@a'] as const }"],

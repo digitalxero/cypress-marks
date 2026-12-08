@@ -23,6 +23,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.doUnmock('typescript');
   await rm(projectRoot, { recursive: true, force: true });
 });
 
@@ -102,18 +103,64 @@ describe('plugin configuration compatibility', () => {
   });
 });
 
+// The plugin with TypeScript mocked out, so specs go through the scanner fallback.
+// The plugin imports TypeScript lazily on its first spec, so the mock stays until afterEach.
+async function pluginWithoutTypeScript(): Promise<typeof plugin> {
+  vi.resetModules();
+  vi.doMock('typescript', () => {
+    throw new Error('typescript is not installed');
+  });
+  return (await import('../../src/plugin.js')).plugin;
+}
+
+const SMOKE = { env: { tags: '@smoke', marksFilterSpecs: true } };
+
 describe('spec pre-filter keeps specs the scanner must read correctly', () => {
   it.each([
     ['a regex after for await (...)', 'before(async () => {\n  for await (const line of []) /}/.test(line);\n});'],
     ['a regex after a division operator', 'const x = 1 / /}/.source.length;'],
-  ])('keeps a matching spec with %s', async (_label, statement) => {
+  ])('keeps a matching spec with %s, with and without TypeScript', async (_label, statement) => {
     await writeFile(join(projectRoot, 'regex.cy.js'), `
       describe('S', { tags: ['@smoke'] }, () => {
         ${statement}
         it('wanted', () => {});
       });
     `);
-    const result = await plugin(vi.fn(), config({ env: { tags: '@smoke', marksFilterSpecs: true } }));
-    expect(result.specPattern).toEqual([join(projectRoot, 'regex.cy.js')]);
+    const expected = [join(projectRoot, 'regex.cy.js')];
+    expect((await plugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+    const scannerPlugin = await pluginWithoutTypeScript();
+    expect((await scannerPlugin(vi.fn(), config(SMOKE))).specPattern).toEqual(expected);
+  });
+});
+
+describe('spec pre-filter keeps TSX specs whose metadata TypeScript cannot resolve', () => {
+  it.each([
+    ['a config held in a variable', "const config = { tags: ['@smoke'] };\nit('wanted', config, () => {});"],
+    [
+      'a suite config held in a variable',
+      "const config = { tags: ['@smoke'] };\ndescribe('S', config, () => { it('wanted', () => {}); });",
+    ],
+    ['a config from a call', "it('wanted', smokeConfig(), () => {});"],
+    ['a computed tags key', "it('wanted', { ['tags']: ['@smoke'] }, () => {});"],
+    ['a tags getter', "it('wanted', { get tags() { return ['@smoke']; } }, () => {});"],
+    ['a dynamic computed key', "it('wanted', { tags: [], [key]: ['@smoke'] }, () => {});"],
+    [
+      'a conditional with a named callback',
+      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, true ? cases : () => {});",
+    ],
+    [
+      'a wrapped named callback beside an inline function',
+      "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, wrap(cases, { setup: () => {} }));",
+    ],
+  ])('keeps a spec with %s', async (_label, source) => {
+    await writeFile(join(projectRoot, 'spec.cy.tsx'), source);
+    const result = await plugin(vi.fn(), config({ ...SMOKE, specPattern: '*.cy.tsx' }));
+    expect(result.specPattern).toEqual([join(projectRoot, 'spec.cy.tsx')]);
+  });
+
+  it('still excludes a spec whose statically computed tags do not match', async () => {
+    await writeFile(join(projectRoot, 'spec.cy.tsx'), "it('other', { ['tags']: ['@slow'] }, () => {});");
+    const result = await plugin(vi.fn(), config({ ...SMOKE, specPattern: '*.cy.tsx' }));
+    expect(result.specPattern).toEqual([]);
   });
 });
