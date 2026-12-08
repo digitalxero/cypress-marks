@@ -258,6 +258,17 @@ export function parseSpecFile(source: string): TestInfo[] | null {
   });
   if (uncertain) return null;
 
+  // Bracket depth of the masked code, advanced as matches move forward.
+  let depth = 0;
+  let depthPos = 0;
+  const depthAt = (pos: number): number => {
+    for (; depthPos < pos; depthPos++) {
+      if ('{(['.includes(code[depthPos])) depth++;
+      else if ('})]'.includes(code[depthPos])) depth--;
+    }
+    return depth;
+  };
+
   let match;
   while ((match = testPattern.exec(source)) !== null) {
     const [, keyword, , name, configStr] = match;
@@ -272,6 +283,15 @@ export function parseSpecFile(source: string): TestInfo[] | null {
 
     while (suiteStack.length > 0 && suiteStack[suiteStack.length - 1].end < matchStart) {
       suiteStack.pop();
+    }
+
+    // Outside every suite, a call nested in a function, block or argument list may be run from
+    // inside a suite (`function cases() { it(...) }`), so its scope can't be known.
+    if (
+      suiteStack.length === 0 &&
+      (depthAt(matchStart) > 0 || /=>\s*$/.test(code.slice(Math.max(0, matchStart - 100), matchStart)))
+    ) {
+      return null;
     }
 
     const tags = configStr ? extractTagsFromConfig(configStr) : [];
