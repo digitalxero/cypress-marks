@@ -373,12 +373,40 @@ describe('parseSpecFile scope tracking', () => {
     const source = `
       describe('A', { tags: ['@a'] }, () => {
         const label = <span><b>Total</b> (<strong>USD</strong>)</span>;
-        cy.mount(<p>Close ) here</p>);
         it('a', () => cy.mount(label));
       });
       describe('B', () => { it('b', () => {}); });
     `;
     expect(suiteTagsByTest(source)).toEqual({ a: ['@a'], b: [] });
+  });
+
+  it('keeps the spec when a stray bracket in JSX text unbalances the code', () => {
+    const source = `
+      describe('A', { tags: ['@a'] }, () => {
+        cy.mount(<p>Close ) here</p>);
+        it('a', () => {});
+      });
+      describe('B', () => { it('b', () => {}); });
+    `;
+    expect(parseSpecFile(source)).toBeNull();
+  });
+
+  it('keeps the spec when a regex after < or << is read as division and unbalances the code', () => {
+    for (const op of ['<', '<<']) {
+      const opening =
+        "describe('A', { tags: ['@a'] }, () => {\n" +
+        `  const ok = 1 ${op} /{/.source.length;\n` +
+        "  it('one', () => {});\n" +
+        '});\n' +
+        "describe('B', () => { it('wanted', () => {}); });";
+      const closing =
+        "describe('S', { tags: ['@smoke'] }, () => {\n" +
+        `  const ok = 1 ${op} /}/.source.length;\n` +
+        "  it('wanted', () => {});\n" +
+        '});';
+      expect(parseSpecFile(opening), opening).toBeNull();
+      expect(parseSpecFile(closing), closing).toBeNull();
+    }
   });
 
   it('reads a regex at the start of a template interpolation', () => {
