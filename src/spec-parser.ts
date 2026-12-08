@@ -444,13 +444,27 @@ export function parseSpecFileWithTypeScript(
     return '';
   };
 
+  /**
+   * `detached`: inside a function that isn't passed straight to a call (`function cases() {}`,
+   * `const cases = () => {}`, a method). It may be run from inside any suite, so tests or suites
+   * registered there have an unknown scope.
+   */
   const walk = (
     node: TsNode,
-    suites: { name: string; tags: string[]; template: boolean }[]
+    suites: { name: string; tags: string[]; template: boolean }[],
+    detached = false,
+    isArgument = false
   ): void => {
+    // `(fn)`, `fn as T`, `fn!` passed to a call are still that argument.
+    if (isArgument && unwrap(node as TsExpression) !== node) {
+      walk(unwrap(node as TsExpression), suites, detached, true);
+      return;
+    }
+    if (ts.isFunctionLike(node) && !isArgument) detached = true;
     if (ts.isCallExpression(node)) {
       const keyword = keywordOf(node.expression);
       const [nameArg, configArg] = node.arguments;
+      if (TEST_KEYWORDS.includes(keyword) && nameArg && detached) unknown = true;
       if (TEST_KEYWORDS.includes(keyword) && nameArg) {
         const template = ts.isTemplateExpression(nameArg);
         if (!ts.isStringLiteralLike(nameArg) && !template) {
@@ -475,7 +489,7 @@ export function parseSpecFileWithTypeScript(
               unknown = true;
             }
             node.arguments.forEach((arg, i) =>
-              walk(arg, i === 0 || i === configIndex ? suites : inner)
+              walk(arg, i === 0 || i === configIndex ? suites : inner, detached, true)
             );
           } else {
             const test: TestInfo = {
@@ -486,13 +500,16 @@ export function parseSpecFileWithTypeScript(
             };
             if (template || suites.some(s => s.template)) test.nameUnknown = true;
             tests.push(test);
-            node.arguments.forEach(arg => walk(arg, suites));
+            node.arguments.forEach(arg => walk(arg, suites, detached, true));
           }
           return;
         }
       }
+      walk(node.expression, suites, detached);
+      node.arguments.forEach(arg => walk(arg, suites, detached, true));
+      return;
     }
-    ts.forEachChild(node, child => walk(child, suites));
+    ts.forEachChild(node, child => walk(child, suites, detached));
   };
 
   walk(file, []);

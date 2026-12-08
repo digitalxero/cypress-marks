@@ -183,6 +183,10 @@ describe('spec pre-filter keeps TSX specs whose metadata TypeScript cannot resol
       'an inline function bound to a named receiver',
       "function cases() { it('wanted', () => {}); }\ndescribe('S', { tags: ['@smoke'] }, (function () { this(); }).bind(cases));",
     ],
+    [
+      'a test registered from a same-file helper',
+      "describe('S', { tags: ['@smoke'] }, () => { cases(); });\nfunction cases() { it('wanted', () => {}); }",
+    ],
   ])('keeps a spec with %s', async (_label, source) => {
     await writeFile(join(projectRoot, 'spec.cy.tsx'), source);
     const result = await plugin(vi.fn(), config({ ...SMOKE, specPattern: '*.cy.tsx' }));

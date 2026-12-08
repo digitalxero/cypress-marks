@@ -720,6 +720,20 @@ describe('typescript parser contract', () => {
     ['a parenthesized arrow', "(() => { it('a', () => {}); })"],
   ])('scopes tests in %s to the suite', (_label, callback) => {
     const source = `describe('S', { tags: ['@s'] }, ${callback});`;
-    expect(parse(source)?.every(t => t.suiteTags.includes('@s'))).toBe(true);
+    expect(parse(source)).toEqual([{ name: 'a', tags: [], suiteNames: ['S'], suiteTags: ['@s'] }]);
+  });
+
+  it.each([
+    ['a function declaration', "describe('S', { tags: ['@s'] }, () => { cases(); });\nfunction cases() { it('t', () => {}); }"],
+    ['an arrow helper', "const cases = () => it('t', () => {});\ndescribe('S', { tags: ['@s'] }, () => { cases(); });"],
+    ['an object method', "const lib = { cases() { it('t', () => {}); } };\ndescribe('S', { tags: ['@s'] }, () => { lib.cases(); });"],
+    ['a helper declared inside a suite', "describe('S', () => {\n  function cases() { it('t', () => {}); }\n  describe('I', { tags: ['@s'] }, () => { cases(); });\n});"],
+  ])('returns null for a test registered from %s', (_label, source) => {
+    expect(parse(source)).toBeNull();
+  });
+
+  it('scopes a test registered in a callback passed to a call', () => {
+    const source = "describe('S', { tags: ['@s'] }, () => {\n  ['a'].forEach(() => { it('t', () => {}); });\n});";
+    expect(parse(source)).toEqual([{ name: 't', tags: [], suiteNames: ['S'], suiteTags: ['@s'] }]);
   });
 });
