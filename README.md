@@ -349,7 +349,7 @@ npx cypress run --env tags='@smoke',marksFilterSpecs=true
 - A suite callback defined elsewhere (`describe('S', suiteTests)`).
 - Tests registered from a helper function (a named function, an arrow or function stored in a variable or object property, or a method), since the helper may run inside any suite.
 - Tests registered outside every suite from inside a function, block or loop.
-- Source the scanner can't read cheaply, such as a `/` after `)++` or brackets that don't balance once comments, strings and regexes are masked.
+- Source the scanner can't read cheaply, such as a `/` after `)++`, a `/` after `<` that isn't a JSX closing tag, or brackets that don't balance once comments, strings and regexes are masked.
 
 JSX in a plain `.cy.js` or `.cy.ts` spec still goes through the scanner. When JSX text throws off its bracket count, the balance check keeps the spec.
 
